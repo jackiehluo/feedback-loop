@@ -75,4 +75,8 @@ ${replyInstructions(dir, 'Sam')}`,
 }).main();
 ```
 
-`bun scripts/change-requests.ts install` clones the repository to `~/Code/.<name>-change-requests` and keeps the runner going with launchd, using the `claude` and `gh` logins on the Mac; `uninstall` stops it. Logs are in `~/Library/Logs/<name>-change-requests`.
+`bun scripts/change-requests.ts install` adds the app to the one runner on your Mac, which launchd keeps going as `com.feedback-loop.runner`. It clones the repository to `~/Code/.<name>-change-requests` and registers it in `~/Code/.feedback-loop/apps.json`. The runner runs from its own install there, pinned to the version of feedback-loop the app depends on, so a bad push to an app's main can't break it.
+
+The runner watches every registered app's queue and works one batch at a time, so two apps never build at once. For each batch it brings that app's clone up to its main, runs `bun install`, and then runs the app's script there, which makes the changes with the `claude` and `gh` logins on the Mac and lands them. `uninstall` takes the app off. The runner's log is `~/Library/Logs/feedback-loop/runner.log`, and each request's is in `~/Library/Logs/<name>-change-requests`.
+
+Pin feedback-loop by tag, like `github:jackiehluo/feedback-loop#v0.2.0` in package.json and `from: 0.2.0` in SwiftPM.

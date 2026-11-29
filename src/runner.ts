@@ -3,16 +3,18 @@
 // reports back to Convex, which the apps read. The app keeps a small script that calls feedbackRunner with its own
 // prompt and checks, and runs it:
 //
-//   bun scripts/change-requests.ts            Works every request waiting, as one batch, in the runner's clone.
-//   bun scripts/change-requests.ts watch      Waits for requests and works them as soon as they're sent or answered.
-//   bun scripts/change-requests.ts install    Clones the runner's copy and keeps `watch` running with launchd.
-//   bun scripts/change-requests.ts uninstall  Stops it.
+//   bun scripts/change-requests.ts install    Adds the app to the one runner on this Mac (src/agent.ts), with launchd.
+//   bun scripts/change-requests.ts uninstall  Takes it off.
+//   bun scripts/change-requests.ts            Works every request waiting, as one batch, in the runner's clone; the
+//                                             runner runs this when the app has requests.
+//   bun scripts/change-requests.ts watch      Waits for requests and works them, on its own, without the runner.
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { ConvexClient } from 'convex/browser';
-import type { FunctionReference } from 'convex/server';
+import { getFunctionName, type FunctionReference } from 'convex/server';
+import { HOME, LABEL, LOGS as AGENT_LOGS, register, registered, type RegisteredApp } from './agent';
 import type { Job, RequestStatus } from './shared';
 
 type Id = string;
@@ -70,8 +72,9 @@ export function feedbackRunner(options: RunnerOptions) {
   const CONVEX_URL = process.env.CHANGE_REQUEST_CONVEX_URL ?? convexUrl;
   const CLONE = join(homedir(), `Code/.${name}-change-requests`);
   const LOGS = join(homedir(), `Library/Logs/${name}-change-requests`);
-  const AGENT = `com.${name}.change-requests`;
-  const PLIST = join(homedir(), 'Library/LaunchAgents', `${AGENT}.plist`);
+  const OLD_AGENT = `com.${name}.change-requests`;
+  const OLD_PLIST = join(homedir(), 'Library/LaunchAgents', `${OLD_AGENT}.plist`);
+  const PLIST = join(homedir(), 'Library/LaunchAgents', `${LABEL}.plist`);
 
   function run(command: string, args: string[], options: SpawnSyncOptions = {}) {
     const result = spawnSync(command, args, { stdio: 'inherit', ...options });
@@ -234,6 +237,10 @@ export function feedbackRunner(options: RunnerOptions) {
     client.onUpdate(api.queue, { secret: secret() }, (waiting) => { if (waiting.length) void go(); }, (error) => console.error(error));
   }
 
+  /**
+   * Adds this app to the one runner on this Mac: clones the repository for it, registers the app, and installs or
+   * restarts the runner, pinned to the version of feedback-loop this app uses. Replaces an app's own runner from before.
+   */
   function install() {
     const source = output('git', ['rev-parse', '--show-toplevel']);
     if (!existsSync(CLONE)) run('git', ['clone', '-q', output('git', ['remote', 'get-url', 'origin']), CLONE]);
@@ -245,36 +252,65 @@ export function feedbackRunner(options: RunnerOptions) {
     // The runner's secret, and any other keys the app's checks use, from your own checkout.
     if (!existsSync(join(CLONE, '.env.local')) && existsSync(join(source, '.env.local'))) symlinkSync(join(source, '.env.local'), join(CLONE, '.env.local'));
     mkdirSync(LOGS, { recursive: true });
+    const app: RegisteredApp = {
+      name, clone: CLONE, script: options.script ?? relative(source, process.argv[1]), convexUrl, queue: getFunctionName(api.queue), secretVariable,
+    };
+    register([...registered().filter((a) => a.name !== name), app]);
+
+    // The runner's own install, at the version of feedback-loop and Convex this app depends on.
+    const deps = (JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')).dependencies ?? {}) as Record<string, string>;
+    writeFileSync(join(HOME, 'package.json'), `${JSON.stringify({
+      name: 'feedback-loop-runner', private: true,
+      dependencies: { 'feedback-loop': deps['feedback-loop'] ?? 'github:jackiehluo/feedback-loop', convex: deps.convex ?? '^1.20.0' },
+    }, null, 2)}\n`);
+    run('bun', ['install'], { cwd: HOME, stdio: 'ignore' });
+
+    retire();
+    mkdirSync(AGENT_LOGS, { recursive: true });
     const path = [join(homedir(), '.bun/bin'), join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
-    const entry = options.script ?? relative(source, process.argv[1]);
-    const script = `cd "${CLONE}" && git fetch -q origin && git checkout -q -B main origin/main && git reset -q --hard origin/main && bun install --frozen-lockfile >/dev/null && exec bun ${entry} watch`;
+    const script = `cd "${HOME}" && exec bun node_modules/feedback-loop/src/agent.ts`;
     writeFileSync(PLIST, `<?xml version="1.0" encoding="UTF-8"?>
-  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-  <plist version="1.0">
-  <dict>
-    <key>Label</key><string>${AGENT}</string>
-    <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>${xml(script)}</string></array>
-    <key>EnvironmentVariables</key><dict><key>PATH</key><string>${path}</string><key>TZ</key><string>${timeZone}</string></dict>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
-    <key>ThrottleInterval</key><integer>30</integer>
-    <key>StandardOutPath</key><string>${join(LOGS, 'runner.log')}</string>
-    <key>StandardErrorPath</key><string>${join(LOGS, 'runner.log')}</string>
-  </dict>
-  </plist>
-  `);
-    const domain = `gui/${process.getuid!()}`;
-    spawnSync('launchctl', ['bootout', `${domain}/${AGENT}`], { stdio: 'ignore' });
-    run('launchctl', ['bootstrap', domain, PLIST]);
-    console.log(`Watching for requests from ${CLONE}. Logs: ${LOGS}`);
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${LABEL}</string>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>${xml(script)}</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${path}</string><key>TZ</key><string>${timeZone}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>${join(AGENT_LOGS, 'runner.log')}</string>
+  <key>StandardErrorPath</key><string>${join(AGENT_LOGS, 'runner.log')}</string>
+</dict>
+</plist>
+`);
+    restart();
+    console.log(`The runner works ${registered().map((a) => a.name).join(', ')}. Logs: ${join(AGENT_LOGS, 'runner.log')}, and each request's in ${LOGS}.`);
   }
 
+  /** Takes this app off the runner; the runner stops when no app is left. */
   function uninstall() {
-    spawnSync('launchctl', ['bootout', `gui/${process.getuid!()}/${AGENT}`], { stdio: 'ignore' });
-    rmSync(PLIST, { force: true });
-    console.log(`Stopped. The clone at ${CLONE} and the logs at ${LOGS} are still there.`);
+    retire();
+    const left = registered().filter((a) => a.name !== name);
+    register(left);
+    if (left.length) restart();
+    else {
+      spawnSync('launchctl', ['bootout', `${domain()}/${LABEL}`], { stdio: 'ignore' });
+      rmSync(PLIST, { force: true });
+    }
+    console.log(`Stopped working ${name}. The clone at ${CLONE} and the logs at ${LOGS} are still there.`);
   }
 
+  const domain = () => `gui/${process.getuid!()}`;
+  /** Stops and removes this app's own runner from before there was one for every app. */
+  function retire() {
+    spawnSync('launchctl', ['bootout', `${domain()}/${OLD_AGENT}`], { stdio: 'ignore' });
+    rmSync(OLD_PLIST, { force: true });
+  }
+  function restart() {
+    spawnSync('launchctl', ['bootout', `${domain()}/${LABEL}`], { stdio: 'ignore' });
+    run('launchctl', ['bootstrap', domain(), PLIST]);
+  }
 
   /** Runs the command given on the command line: install, uninstall, watch, or nothing, to work what's waiting once. */
   function main(command = process.argv[2]) {

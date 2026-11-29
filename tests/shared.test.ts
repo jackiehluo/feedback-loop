@@ -38,3 +38,11 @@ test('the launch command is escaped for the plist', async () => {
   const { xml } = await import('../src/runner');
   expect(xml('cd "a" && bun x <y>')).toBe('cd "a" &amp;&amp; bun x &lt;y&gt;');
 });
+
+test('the runner reads its secret from a dotenv file', async () => {
+  const { envValue } = await import('../src/agent');
+  const file = 'A=1\nexport CHANGE_REQUEST_RUNNER_SECRET="abc123"\n# B=2\n';
+  expect(envValue(file, 'CHANGE_REQUEST_RUNNER_SECRET')).toBe('abc123');
+  expect(envValue(file, 'A')).toBe('1');
+  expect(envValue(file, 'B')).toBeUndefined();
+});

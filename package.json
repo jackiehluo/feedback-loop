@@ -9,7 +9,8 @@
     "./convex": "./src/convex.ts",
     "./react": "./src/react.tsx",
     "./style.css": "./src/style.css",
-    "./runner": "./src/runner.ts"
+    "./runner": "./src/runner.ts",
+    "./agent": "./src/agent.ts"
   },
   "files": ["src"],
   "scripts": {
