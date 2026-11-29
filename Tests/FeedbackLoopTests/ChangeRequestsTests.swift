@@ -1,0 +1,37 @@
+import XCTest
+
+@testable import FeedbackLoop
+
+final class ChangeRequestsTests: XCTestCase {
+  private func request(_ id: String, _ status: String) -> ChangeRequests.Sent {
+    ChangeRequests.Sent(id: id, at: 0, note: id, status: status)
+  }
+
+  /// Those Claude is still on come first, those it's finished after, each keeping the server's newest-first order.
+  func testSplitKeepsOrderWithinEachSection() {
+    let sent = [request("a", "done"), request("b", "working"), request("c", "failed"), request("d", "open"), request("e", "replied")]
+    let (going, finished) = ChangeRequestsView.split(sent)
+    XCTAssertEqual(going.map(\.id), ["b", "d"])
+    XCTAssertEqual(finished.map(\.id), ["a", "c", "e"])
+  }
+
+  func testEveryStatusIsInOneSection() {
+    for status in ["sending", "open", "working", "building"] { XCTAssertFalse(ChangeRequestsView.finished(status), status) }
+    for status in ["replied", "done", "failed", "closed"] { XCTAssertTrue(ChangeRequestsView.finished(status), status) }
+  }
+
+  /// Each status reads as a word or two under the note.
+  func testLabelsAreShort() {
+    for status in ["sending", "open", "working", "building", "replied", "done", "failed", "closed"] {
+      XCTAssertLessThanOrEqual(ChangeRequestsView.label(status).split(separator: " ").count, 2, status)
+    }
+  }
+
+  /// A result that's never read decodes from whatever the server sends, null included.
+  func testIgnoredDecodesAnything() throws {
+    struct Reply: Decodable { var value: Ignored? }
+    for body in [#"{"value":null}"#, #"{"value":"k123"}"#, #"{"value":{"a":1}}"#] {
+      XCTAssertNoThrow(try JSONDecoder().decode(Reply.self, from: Data(body.utf8)), body)
+    }
+  }
+}
