@@ -33,3 +33,8 @@ test('a web screenshot keeps the window’s shape', () => {
   expect(aspectOf({ device: '1600×1000 window' })).toBe(1.6);
   expect(aspectOf({ device: 'iPhone' })).toBeNull();
 });
+
+test('the launch command is escaped for the plist', async () => {
+  const { xml } = await import('../src/runner');
+  expect(xml('cd "a" && bun x <y>')).toBe('cd "a" &amp;&amp; bun x &lt;y&gt;');
+});

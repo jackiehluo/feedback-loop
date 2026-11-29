@@ -56,6 +56,9 @@ export type RunnerOptions = {
   timeZone?: string;
 };
 
+/** Text as it goes in a plist: launchd reads the file as XML, so `&&` has to be `&amp;&amp;`. */
+export const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 /** The first available iPhone simulator, for an app's checks and its prompt. */
 export function simulator() {
   const list = spawnSync('xcrun', ['simctl', 'list', 'devices', 'available']).stdout?.toString() ?? '';
@@ -250,7 +253,7 @@ export function feedbackRunner(options: RunnerOptions) {
   <plist version="1.0">
   <dict>
     <key>Label</key><string>${AGENT}</string>
-    <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>${script}</string></array>
+    <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>${xml(script)}</string></array>
     <key>EnvironmentVariables</key><dict><key>PATH</key><string>${path}</string><key>TZ</key><string>${timeZone}</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
