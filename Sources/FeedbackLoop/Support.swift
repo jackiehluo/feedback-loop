@@ -39,7 +39,7 @@ import UIKit
   }
 }
 
-/// How the editor and the list look: the app's own colors. The defaults are warm neutrals with a deep red accent.
+/// How the editor and the list look: the app's own colors. The defaults are the system's neutral colors, in light and dark.
 public struct FeedbackStyle: Sendable {
   public var ink: Color
   public var muted: Color
@@ -61,12 +61,12 @@ public struct FeedbackStyle: Sendable {
   public var idle: Color
 
   public init(
-    ink: Color = Color(red: 0.188, green: 0.184, blue: 0.161), muted: Color = Color(red: 0.467, green: 0.455, blue: 0.412),
-    surface: Color = Color(red: 1, green: 0.996, blue: 0.980), wash: Color = Color(red: 0.945, green: 0.933, blue: 0.902),
-    paper: Color = Color(red: 0.988, green: 0.984, blue: 0.973), line: Color = Color(red: 0.910, green: 0.898, blue: 0.867),
-    accent: Color = Color(red: 0.271, green: 0.157, blue: 0.18), danger: Color = Color(red: 0.639, green: 0.227, blue: 0.173),
-    success: Color = Color(red: 0.412, green: 0.439, blue: 0.306), working: Color = Color(red: 0.83, green: 0.22, blue: 0.12),
-    idle: Color = Color(red: 0.643, green: 0.631, blue: 0.588)
+    ink: Color = Color(uiColor: .label), muted: Color = Color(uiColor: .secondaryLabel),
+    surface: Color = Color(uiColor: .secondarySystemGroupedBackground), wash: Color = Color(uiColor: .systemGroupedBackground),
+    paper: Color = Color(uiColor: .systemBackground), line: Color = Color(uiColor: .separator),
+    accent: Color = Color(uiColor: .label), danger: Color = Color(uiColor: .systemRed),
+    success: Color = Color(uiColor: .systemGreen), working: Color = Color(uiColor: .systemOrange),
+    idle: Color = Color(uiColor: .systemGray)
   ) {
     (self.ink, self.muted, self.surface, self.wash, self.paper, self.line) = (ink, muted, surface, wash, paper, line)
     (self.accent, self.danger, self.success, self.working, self.idle) = (accent, danger, success, working, idle)

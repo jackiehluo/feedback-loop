@@ -1,5 +1,5 @@
 /* feedback-loop's web editor and list. Set the --fl-* variables to the app's own colors; these are the defaults. */
-:where(:root){--fl-wash:#f1eee6;--fl-ink:#302f29;--fl-muted:#777469;--fl-line:#e8e5dd;--fl-paper:#fcfbf8;--fl-surface:#fffefa;--fl-accent:#45282e;--fl-danger:#a33a2c;--fl-hairline:#302f2912;--fl-faint:#a4a196;--fl-tomato:#d4381f;--fl-olive:#69704e;--fl-r-md:14px;--fl-r-full:999px;--fl-r-xs:6px;--fl-base:.22s;--fl-ease:cubic-bezier(.2,.8,.2,1)}
+:where(:root){--fl-wash:#f2f2f7;--fl-ink:#1d1d1f;--fl-muted:#6e6e73;--fl-line:#e5e5ea;--fl-paper:#ffffff;--fl-surface:#ffffff;--fl-accent:#1d1d1f;--fl-danger:#d70015;--fl-hairline:#1d1d1f12;--fl-faint:#aeaeb2;--fl-working:#f56300;--fl-success:#248a3d;--fl-r-md:14px;--fl-r-full:999px;--fl-r-xs:6px;--fl-base:.22s;--fl-ease:cubic-bezier(.2,.8,.2,1)}
 @keyframes fl-appear{from{opacity:0;translate:0 10px}to{opacity:1;translate:0 0}}
 /* The change request editor (change-request.tsx): the page to draw on, framed on the wash, with the note below. */
 .change-request{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:12px 24px 20px;background:var(--fl-wash);color:var(--fl-ink);display:grid;grid-template-rows:auto 1fr auto;gap:12px}
@@ -26,8 +26,8 @@
 .change-requests b{font-weight:400;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .change-request-status{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fl-muted)}
 .change-request-status i{width:6px;height:6px;border-radius:var(--fl-r-full);background:var(--fl-faint)}
-.change-request-status.working i,.change-request-status.building i{background:var(--fl-tomato)}
-.change-request-status.replied i,.change-request-status.done i{background:var(--fl-olive)}
+.change-request-status.working i,.change-request-status.building i{background:var(--fl-working)}
+.change-request-status.replied i,.change-request-status.done i{background:var(--fl-success)}
 .change-request-status.failed i{background:var(--fl-danger)}
 .change-request-detail{display:grid;gap:0}
 .change-request-back{display:inline-flex;align-items:center;gap:6px;justify-self:start;border:0;background:none;padding:0;color:var(--fl-muted);font-size:13px;cursor:pointer}
