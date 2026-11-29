@@ -1,6 +1,6 @@
 {
   "name": "feedback-loop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ask for a change from a screenshot inside your app, and Claude makes it: iPhone and web editors, a Convex backend, and a runner for your Mac.",
   "type": "module",
   "license": "MIT",
