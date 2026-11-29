@@ -13,7 +13,7 @@
   },
   "files": ["src"],
   "scripts": {
-    "test": "bun test tests",
+    "test": "bun test ./tests",
     "typecheck": "tsc --noEmit -p ."
   },
   "peerDependencies": {
