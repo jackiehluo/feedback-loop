@@ -5,7 +5,7 @@
 //
 // It runs from its own pinned install in ~/Code/.feedback-loop, not from any app's main, so a bad push to an app breaks
 // only that app's run.
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -56,18 +56,21 @@ function secret(app: RegisteredApp) {
   throw new Error(`${app.name}: set ${app.secretVariable} in ${join(app.clone, '.env.local')}.`);
 }
 
-/** Brings the clone up to its main and runs the app's script once, which works what's waiting. */
-function work(app: RegisteredApp) {
-  const step = (command: string, args: string[]) => {
-    const result = spawnSync(command, args, { cwd: app.clone, stdio: 'inherit' });
-    if (result.status !== 0) throw new Error(`${app.name}: ${command} ${args.slice(0, 2).join(' ')} failed`);
-  };
+/** Brings the clone up to its main and runs the app's script once, which works what's waiting. Each step runs without
+ * blocking, so the other apps' live queries keep up while a batch takes minutes. */
+async function work(app: RegisteredApp) {
+  const step = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
+    const failed = () => new Error(`${app.name}: ${command} ${args.slice(0, 2).join(' ')} failed`);
+    spawn(command, args, { cwd: app.clone, stdio: 'inherit' })
+      .on('error', () => reject(failed()))
+      .on('exit', (code) => (code === 0 ? resolve() : reject(failed())));
+  });
   console.log(`\n${new Date().toISOString()} ${app.name}`);
-  step('git', ['fetch', '-q', 'origin']);
-  step('git', ['checkout', '-q', '-B', 'main', 'origin/main']);
-  step('git', ['reset', '-q', '--hard', 'origin/main']);
-  step('bun', ['install', '--frozen-lockfile']);
-  step('bun', [app.script]);
+  await step('git', ['fetch', '-q', 'origin']);
+  await step('git', ['checkout', '-q', '-B', 'main', 'origin/main']);
+  await step('git', ['reset', '-q', '--hard', 'origin/main']);
+  await step('bun', ['install', '--frozen-lockfile']);
+  await step('bun', [app.script]);
 }
 
 function start() {
@@ -75,28 +78,29 @@ function start() {
   if (!apps.length) console.log(`No apps yet. Run an app's runner script with install to add one (${REGISTRY}).`);
   const waiting = new Set<string>();
   let busy = false;
-  const next = () => {
+  const next = async () => {
     if (busy) return;
     const app = apps.find((a) => waiting.has(a.name));
     if (!app) return;
     waiting.delete(app.name);
     busy = true;
-    try { work(app); } catch (error) { console.error(error instanceof Error ? error.message : error); }
+    try { await work(app); } catch (error) { console.error(error instanceof Error ? error.message : error); }
     busy = false;
-    // Whatever came in meanwhile, for this app or another, goes next; queries that still show requests ask again.
-    setTimeout(next, 0);
+    // Whatever came in meanwhile, for this app or another, goes next.
+    void next();
   };
   for (const app of apps) {
-    const client = new ConvexClient(app.convexUrl);
-    try {
-      client.onUpdate(makeFunctionReference<'query'>(app.queue), { secret: secret(app) }, (ids: unknown[]) => {
-        if (!ids.length) return;
-        waiting.add(app.name);
-        setTimeout(next, 0);
-      }, (error) => console.error(`${app.name}: ${error.message}`));
-    } catch (error) {
+    let key: string;
+    try { key = secret(app); } catch (error) {
       console.error(error instanceof Error ? error.message : error);
+      continue;
     }
+    const client = new ConvexClient(app.convexUrl);
+    client.onUpdate(makeFunctionReference<'query'>(app.queue), { secret: key }, (ids: unknown[]) => {
+      if (!ids.length) return;
+      waiting.add(app.name);
+      void next();
+    }, (error) => console.error(`${app.name}: ${error.message}`));
     console.log(`Watching ${app.name} (${app.clone}).`);
   }
 }
