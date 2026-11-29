@@ -11,6 +11,8 @@ It comes in four parts, one per place it runs:
 
 ## Server
 
+An app with its own Convex backend keeps its requests there. An app without one, or without accounts, sends to the shared feedback hub instead (`hub/`, with its own README).
+
 ```ts
 // convex/schema.ts
 import { feedbackTable } from 'feedback-loop/convex';
@@ -79,4 +81,4 @@ ${replyInstructions(dir, 'Sam')}`,
 
 The runner watches every registered app's queue and works one batch at a time, so two apps never build at once. For each batch it brings that app's clone up to its main, runs `bun install`, and then runs the app's script there, which makes the changes with the `claude` and `gh` logins on the Mac and lands them. `uninstall` takes the app off. The runner's log is `~/Library/Logs/feedback-loop/runner.log`, and each request's is in `~/Library/Logs/<name>-change-requests`.
 
-Pin feedback-loop by tag, like `github:jackiehluo/feedback-loop#v0.2.0` in package.json and `from: 0.2.0` in SwiftPM.
+Pin feedback-loop by tag, like `github:jackiehluo/feedback-loop#v0.3.0` in package.json and `from: 0.3.0` in SwiftPM.

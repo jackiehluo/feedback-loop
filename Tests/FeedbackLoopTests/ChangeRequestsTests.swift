@@ -34,4 +34,13 @@ final class ChangeRequestsTests: XCTestCase {
       XCTAssertNoThrow(try JSONDecoder().decode(Reply.self, from: Data(body.utf8)), body)
     }
   }
+
+  /// A call to the shared hub carries the app and its key along with its own arguments.
+  @MainActor func testScopeJoinsTheArguments() throws {
+    struct Args: Encodable { var id = "k1"; var text = "hi" }
+    let data = try ConvexHTTPBackend.body("changeRequests:answer", Args(), scope: ["app": "ombu", "key": "s"])
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    XCTAssertEqual(body["path"] as? String, "changeRequests:answer")
+    XCTAssertEqual(body["args"] as? [String: String], ["id": "k1", "text": "hi", "app": "ombu", "key": "s"])
+  }
 }

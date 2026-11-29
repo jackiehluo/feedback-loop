@@ -11,10 +11,13 @@ import { defineTable, mutationGeneric, queryGeneric, type GenericMutationCtx, ty
 import { ConvexError, v, type GenericId } from 'convex/values';
 import { FINISHED, WAITING, type Message, type RequestStatus } from './shared';
 
-/** The table of requests. `users` names the table their senders are in. */
-export function feedbackTable(users = 'users') {
+/**
+ * The table of requests. `users` names the table their senders are in; pass null for a backend shared by apps without
+ * accounts, where each request belongs to the app it came from (the feedback hub, hub/).
+ */
+export function feedbackTable(users: string | null = 'users') {
   return defineTable({
-    userId: v.id(users),
+    userId: users === null ? v.string() : v.id(users),
     note: v.string(),
     storageId: v.id('_storage'),
     context: v.any(),
@@ -37,11 +40,18 @@ type Row = {
 export type FeedbackOptions<Table extends string> = {
   /** The table from feedbackTable(). */
   table: Table;
-  /** The signed-in user who may send requests, or null. Everyone else sees none of it. */
-  allowed: (ctx: QueryCtx) => Promise<string | null>;
+  /**
+   * Who may send requests: the signed-in user's id, or null for everyone else, who sees none of it. A shared backend
+   * checks the app and key the app sends with every call instead, and returns the app.
+   */
+  allowed: (ctx: QueryCtx, scope: Scope) => Promise<string | null>;
   /** The environment variable holding the secret the runner's calls are checked against. */
   secretVariable?: string;
 };
+
+/** The app and key an app without its own backend sends with every call; apps with accounts send neither. */
+export type Scope = { app?: string; key?: string };
+const scope = { app: v.optional(v.string()), key: v.optional(v.string()) };
 
 const context = v.object({
   screen: v.optional(v.string()), version: v.optional(v.string()), device: v.optional(v.string()), system: v.optional(v.string()),
@@ -59,8 +69,8 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
   const id = v.id(table);
   const get = async (ctx: QueryCtx, key: GenericId<Table>) => (await ctx.db.get(key)) as Row | null;
   const patch = (ctx: MutationCtx, key: GenericId<Table>, value: Partial<Row>) => ctx.db.patch(key, value as any);
-  async function sender(ctx: QueryCtx) {
-    const userId = await allowed(ctx);
+  async function sender(ctx: QueryCtx, { app, key }: Scope) {
+    const userId = await allowed(ctx, { app, key });
     if (!userId) throw new ConvexError('Change requests aren’t on for this account.');
     return userId;
   }
@@ -71,20 +81,20 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
   return {
     /** Whether this account can send requests, so the app offers one after a screenshot. */
-    enabled: queryGeneric({ args: {}, handler: async (ctx) => !!(await allowed(ctx)) }),
+    enabled: queryGeneric({ args: scope, handler: async (ctx, { app, key }) => !!(await allowed(ctx, { app, key })) }),
 
     uploadURL: mutationGeneric({
-      args: {},
-      handler: async (ctx) => {
-        await sender(ctx);
+      args: scope,
+      handler: async (ctx, { app, key }) => {
+        await sender(ctx, { app, key });
         return await ctx.storage.generateUploadUrl();
       },
     }),
 
     send: mutationGeneric({
-      args: { note: v.string(), storageId: v.id('_storage'), context },
-      handler: async (ctx, { note, storageId, context }) => {
-        const userId = await sender(ctx);
+      args: { note: v.string(), storageId: v.id('_storage'), context, ...scope },
+      handler: async (ctx, { note, storageId, context, app, key }) => {
+        const userId = await sender(ctx, { app, key });
         if (!note.trim()) throw new ConvexError('Say what to change.');
         if (note.length > 4000) throw new ConvexError('That’s too long for one request.');
         return (await ctx.db.insert(table, { userId, note: note.trim(), storageId, context, status: 'open', messages: [] } as any)) as GenericId<Table>;
@@ -93,9 +103,9 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /** Your latest requests, where each stands, what Claude and you said, and the drawn-on screenshot. */
     mine: queryGeneric({
-      args: {},
-      handler: async (ctx) => {
-        const userId = await allowed(ctx);
+      args: scope,
+      handler: async (ctx, { app, key }) => {
+        const userId = await allowed(ctx, { app, key });
         if (!userId) return [];
         const rows = (await ctx.db.query(table).withIndex('by_user', (q: any) => q.eq('userId', userId)).order('desc').take(60)) as Row[];
         const shown = rows.filter((r) => !r.dismissed).slice(0, 20);
@@ -111,9 +121,9 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /** Answers Claude's question, or says more about one that failed, and puts the request back in line. */
     answer: mutationGeneric({
-      args: { id, text: v.string() },
-      handler: async (ctx, { id, text }) => {
-        const userId = await sender(ctx);
+      args: { id, text: v.string(), ...scope },
+      handler: async (ctx, { id, text, app, key }) => {
+        const userId = await sender(ctx, { app, key });
         const request = await get(ctx, id);
         if (!request || request.userId !== userId || request.dismissed) throw new ConvexError('That request is gone.');
         if (!text.trim()) throw new ConvexError('Say what to tell Claude.');
@@ -125,9 +135,9 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /** Takes a request off your list; if Claude hasn't finished it, it stops there. */
     dismiss: mutationGeneric({
-      args: { id },
-      handler: async (ctx, { id }) => {
-        const userId = await sender(ctx);
+      args: { id, ...scope },
+      handler: async (ctx, { id, app, key }) => {
+        const userId = await sender(ctx, { app, key });
         const request = await get(ctx, id);
         if (!request || request.userId !== userId) return;
         await patch(ctx, id, { dismissed: true, ...(FINISHED.includes(request.status as RequestStatus) ? {} : { status: 'closed' }) });
@@ -138,20 +148,23 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /**
      * The requests waiting for Claude, oldest first, which the runner subscribes to. One left working or building is
-     * waiting too: the runner works one at a time, so it's from a run that stopped partway.
+     * waiting too: the runner works one at a time, so it's from a run that stopped partway. On a shared backend, the
+     * runner asks for one app's.
      */
     queue: queryGeneric({
-      args: { secret: v.string() },
-      handler: async (ctx, { secret }) => {
+      args: { secret: v.string(), app: v.optional(v.string()) },
+      handler: async (ctx, { secret, app }) => {
         runner(secret);
-        const rows = (await ctx.db.query(table).order('desc').take(50)) as Row[];
+        const rows = (app
+          ? await ctx.db.query(table).withIndex('by_user', (q: any) => q.eq('userId', app)).order('desc').take(50)
+          : await ctx.db.query(table).order('desc').take(50)) as Row[];
         return rows.filter((r) => !r.dismissed && WAITING.includes(r.status as RequestStatus)).map((r) => r._id as GenericId<Table>).reverse();
       },
     }),
 
     /** One request in full, for Claude: the note, where it was sent from, the screenshot, and the thread so far. */
     job: queryGeneric({
-      args: { secret: v.string(), id },
+      args: { secret: v.string(), id, app: v.optional(v.string()) },
       handler: async (ctx, { secret, id }) => {
         runner(secret);
         const r = await get(ctx, id);
@@ -165,7 +178,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /** Where a request stands, and what Claude said, if anything. */
     report: mutationGeneric({
-      args: { secret: v.string(), id, status: v.string(), reply: v.optional(v.string()) },
+      args: { secret: v.string(), id, status: v.string(), reply: v.optional(v.string()), app: v.optional(v.string()) },
       handler: async (ctx, { secret, id, status, reply }) => {
         runner(secret);
         const request = await get(ctx, id);

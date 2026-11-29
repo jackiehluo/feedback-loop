@@ -10,19 +10,24 @@ import UIKit
   func mutation<T: Decodable>(_ path: String, _ args: some Encodable) async throws -> T
 }
 
-/// Convex's HTTP API, as the user `token` gives the auth token for; nil when no one is signed in.
+/// Convex's HTTP API, as the user `token` gives the auth token for; nil when no one is signed in. For the shared feedback
+/// hub, which apps without accounts send to, pass the app's name and key there as `scope` and no token.
+///
+///     ConvexHTTPBackend(url: hubURL, scope: ["app": "ombu", "key": key])
 @MainActor public final class ConvexHTTPBackend: FeedbackBackend {
   private let url: URL
   private let token: @MainActor () -> String?
-  public init(url: URL, token: @escaping @MainActor () -> String?) {
+  private let scope: [String: String]
+  public init(url: URL, scope: [String: String] = [:], token: @escaping @MainActor () -> String? = { nil }) {
     self.url = url
+    self.scope = scope
     self.token = token
   }
-  public var signedIn: Bool { token() != nil }
+  /// Signed in as a user, or sending as an app.
+  public var signedIn: Bool { token() != nil || !scope.isEmpty }
   public func query<T: Decodable>(_ path: String, _ args: some Encodable) async throws -> T { try await call("query", path, args) }
   public func mutation<T: Decodable>(_ path: String, _ args: some Encodable) async throws -> T { try await call("mutation", path, args) }
 
-  private struct Body<Args: Encodable>: Encodable { var path: String; var args: Args; var format = "json" }
   private struct Reply<Value: Decodable>: Decodable { var value: Value }
   private struct Failure: Decodable { var status: String; var errorMessage: String?; var errorData: String? }
   private func call<T: Decodable>(_ kind: String, _ path: String, _ args: some Encodable) async throws -> T {
@@ -30,12 +35,19 @@ import UIKit
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     if let token = token() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-    request.httpBody = try JSONEncoder().encode(Body(path: path, args: args))
+    request.httpBody = try Self.body(path, args, scope: scope)
     let (data, _) = try await URLSession.shared.data(for: request)
     if let failure = try? JSONDecoder().decode(Failure.self, from: data), failure.status != "success" {
       throw FeedbackError(message: failure.errorData ?? failure.errorMessage ?? "The server had a problem. Try again.")
     }
     return try JSONDecoder().decode(Reply<T>.self, from: data).value
+  }
+
+  /// The request's JSON: the function, and its arguments with the scope added.
+  static func body(_ path: String, _ args: some Encodable, scope: [String: String]) throws -> Data {
+    var merged = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(args))) as? [String: Any] ?? [:]
+    for (key, value) in scope { merged[key] = value }
+    return try JSONSerialization.data(withJSONObject: ["path": path, "args": merged, "format": "json"])
   }
 }
 

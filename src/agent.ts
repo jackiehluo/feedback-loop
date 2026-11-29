@@ -24,6 +24,8 @@ export type RegisteredApp = {
   queue: string;
   /** The environment variable with the runner's secret, in the clone's .env.local. */
   secretVariable: string;
+  /** More arguments for the queue, like the app's name on the shared feedback hub. */
+  args?: Record<string, string>;
 };
 
 export const HOME = join(homedir(), 'Code/.feedback-loop');
@@ -96,7 +98,7 @@ function start() {
       continue;
     }
     const client = new ConvexClient(app.convexUrl);
-    client.onUpdate(makeFunctionReference<'query'>(app.queue), { secret: key }, (ids: unknown[]) => {
+    client.onUpdate(makeFunctionReference<'query'>(app.queue), { secret: key, ...app.args }, (ids: unknown[]) => {
       if (!ids.length) return;
       waiting.add(app.name);
       void next();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { useMutation, useQuery } from 'convex/react';
 import type { DefaultFunctionArgs, FunctionReference } from 'convex/server';
 import { toCanvas } from 'html-to-image';
@@ -14,16 +14,19 @@ import type { Message } from './shared';
 export type Sent = {
   id: string; at: number; note: string; status: string; reply: string | null; messages: Message[]; aspect: number | null; image: string | null;
 };
+/** The app and key an app without its own backend sends with every call, to the shared feedback hub. */
+export type Scope = { app?: string; key?: string };
+const ScopeContext = createContext<Scope>({});
 type Query<Args extends DefaultFunctionArgs, Result> = FunctionReference<'query', 'public', Args, Result>;
 type Mutation<Args extends DefaultFunctionArgs, Result> = FunctionReference<'mutation', 'public', Args, Result>;
 /** The functions from defineFeedbackLoop, like `api.changeRequests`. */
 export type FeedbackApi = {
-  enabled: Query<Record<string, never>, boolean>;
-  mine: Query<Record<string, never>, Sent[]>;
-  uploadURL: Mutation<Record<string, never>, string>;
-  send: Mutation<{ note: string; storageId: string; context: { screen?: string; device?: string; system?: string; platform?: string; version?: string } }, unknown>;
-  answer: Mutation<{ id: string; text: string }, unknown>;
-  dismiss: Mutation<{ id: string }, unknown>;
+  enabled: Query<Scope, boolean>;
+  mine: Query<Scope, Sent[]>;
+  uploadURL: Mutation<Scope, string>;
+  send: Mutation<{ note: string; storageId: string; context: { screen?: string; device?: string; system?: string; platform?: string; version?: string } } & Scope, unknown>;
+  answer: Mutation<{ id: string; text: string } & Scope, unknown>;
+  dismiss: Mutation<{ id: string } & Scope, unknown>;
 };
 /** A dialog for the list; the app can pass its own, to match its other dialogs. */
 export type ModalProps = { title: string; onClose: () => void; children: ReactNode };
@@ -33,7 +36,14 @@ const INK = 'rgb(232, 69, 41)';
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 type Stroke = [number, number][];
 
-export function FeedbackLoop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Press ⌘⇧E on any page to ask for a change.' }: {
+export function FeedbackLoop({ scope = {}, ...props }: Parameters<typeof Loop>[0] & {
+  /** On the shared feedback hub: the app's name there, and its key. */
+  scope?: Scope;
+}) {
+  return <ScopeContext.Provider value={scope}><Loop {...props} /></ScopeContext.Provider>;
+}
+
+function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Press ⌘⇧E on any page to ask for a change.' }: {
   api: FeedbackApi;
   /** Whether the list is open, from the app's own menu item, and how it closes. */
   listing: boolean; onListing: (open: boolean) => void;
@@ -41,7 +51,8 @@ export function FeedbackLoop({ api, listing, onListing, Modal = Dialog, title = 
   /** What the list is called, and what it says before there are any. */
   title?: string; hint?: string;
 }) {
-  const enabled = useQuery(api.enabled);
+  const scope = useContext(ScopeContext);
+  const enabled = useQuery(api.enabled, scope);
   const [shot, setShot] = useState<{ canvas: HTMLCanvasElement; screen: string }>();
   const [sent, setSent] = useState(false);
   const capturing = useRef(false);
@@ -108,6 +119,7 @@ function Editor({ api, shot, screen, onClose, onSent }: { api: FeedbackApi; shot
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState('');
+  const scope = useContext(ScopeContext);
   const uploadURL = useMutation(api.uploadURL);
   const send = useMutation(api.send);
   const ready = note.trim().length > 0 && !sending;
@@ -148,10 +160,10 @@ function Editor({ api, shot, screen, onClose, onSent }: { api: FeedbackApi; shot
     setProblem('');
     try {
       const image = await new Promise<Blob>((resolve, reject) => canvas.current!.toBlob((b) => (b ? resolve(b) : reject(new Error())), 'image/jpeg', 0.8));
-      const response = await fetch(await uploadURL(), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: image });
+      const response = await fetch(await uploadURL(scope), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: image });
       if (!response.ok) throw new Error('The screenshot didn’t upload. Try again.');
       const { storageId } = await response.json();
-      await send({ note, storageId, context: { screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' } });
+      await send({ ...scope, note, storageId, context: { screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' } });
       onSent();
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : 'That didn’t send. Try again.');
@@ -217,7 +229,8 @@ const finished = (status: string) => ['replied', 'done', 'failed', 'closed'].inc
 
 /** Your requests, those Claude is still on first; one opens to its screenshot and what Claude and you said. */
 function Requests({ api, Modal, title, hint, onClose }: { api: FeedbackApi; Modal: ComponentType<ModalProps>; title: string; hint: string; onClose: () => void }) {
-  const sent = useQuery(api.mine);
+  const scope = useContext(ScopeContext);
+  const sent = useQuery(api.mine, scope);
   const [open, setOpen] = useState<string>();
   const shown = sent?.find((r) => r.id === open);
   const rows = [...(sent ?? []).filter((r) => !finished(r.status)), ...(sent ?? []).filter((r) => finished(r.status))];
@@ -246,6 +259,7 @@ function Status({ request }: { request: Pick<Sent, 'status' | 'at'> }) {
 }
 
 function Request({ api, title, request, onBack }: { api: FeedbackApi; title: string; request: Sent; onBack: () => void }) {
+  const scope = useContext(ScopeContext);
   const answer = useMutation(api.answer);
   const dismiss = useMutation(api.dismiss);
   const [draft, setDraft] = useState('');
@@ -258,7 +272,7 @@ function Request({ api, title, request, onBack }: { api: FeedbackApi; title: str
     setSending(true);
     setProblem('');
     try {
-      await answer({ id: request.id, text: draft });
+      await answer({ ...scope, id: request.id, text: draft });
       setDraft('');
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : 'That didn’t send. Try again.');
@@ -285,7 +299,7 @@ function Request({ api, title, request, onBack }: { api: FeedbackApi; title: str
           </div>
         </form>
       )}
-      <button className="change-request-remove" onClick={() => { void dismiss({ id: request.id }); onBack(); }}>
+      <button className="change-request-remove" onClick={() => { void dismiss({ ...scope, id: request.id }); onBack(); }}>
         {finished(request.status) ? 'Remove' : 'Cancel request'}
       </button>
     </div>

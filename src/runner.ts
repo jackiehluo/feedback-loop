@@ -20,9 +20,9 @@ import type { Job, RequestStatus } from './shared';
 type Id = string;
 /** The runner's functions from defineFeedbackLoop, like `api.changeRequests`. */
 export type RunnerApi = {
-  queue: FunctionReference<'query', 'public', { secret: string }, Id[]>;
-  job: FunctionReference<'query', 'public', { secret: string; id: Id }, (Job & { status: string; image: string | null }) | null>;
-  report: FunctionReference<'mutation', 'public', { secret: string; id: Id; status: string; reply?: string }, unknown>;
+  queue: FunctionReference<'query', 'public', { secret: string; app?: string }, Id[]>;
+  job: FunctionReference<'query', 'public', { secret: string; id: Id; app?: string }, (Job & { status: string; image: string | null }) | null>;
+  report: FunctionReference<'mutation', 'public', { secret: string; id: Id; status: string; reply?: string; app?: string }, unknown>;
 };
 
 /** What an app's checks get: the files the batch changed, and ways to run commands into its log. */
@@ -54,6 +54,8 @@ export type RunnerOptions = {
   secretVariable?: string;
   /** At most this many requests share one run, so a long queue still lands in pieces. */
   batch?: number;
+  /** On the shared feedback hub, the app's name there; its own key stays in the app. */
+  app?: string;
   /** The time zone the agent runs in. */
   timeZone?: string;
 };
@@ -70,6 +72,7 @@ export function simulator() {
 export function feedbackRunner(options: RunnerOptions) {
   const { name, convexUrl, api, prompt, land: ship, secretVariable = 'CHANGE_REQUEST_RUNNER_SECRET', batch: BATCH = 5, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = options;
   const CONVEX_URL = process.env.CHANGE_REQUEST_CONVEX_URL ?? convexUrl;
+  const scope = options.app ? { app: options.app } : {};
   const CLONE = join(homedir(), `Code/.${name}-change-requests`);
   const LOGS = join(homedir(), `Library/Logs/${name}-change-requests`);
   const OLD_AGENT = `com.${name}.change-requests`;
@@ -95,7 +98,7 @@ export function feedbackRunner(options: RunnerOptions) {
   type Client = ConvexClient;
   type Changed = { id: Id; note: string; end: string };
   const report = (client: Client, id: Id, status: RequestStatus, reply?: string) =>
-    client.mutation(api.report, { secret: secret(), id, status, reply });
+    client.mutation(api.report, { secret: secret(), id, status, reply, ...scope });
   const failed = (where: string, error: unknown, log: string) =>
     `This didn't go through on the Mac: ${(error instanceof Error ? error.message : String(error)).replace(/\.$/, '')}. Nothing was pushed to main.${where} The log is at ${log}. Answer here to try again.`;
 
@@ -110,7 +113,7 @@ export function feedbackRunner(options: RunnerOptions) {
    * Claude only answered, removed from the app meanwhile, or that broke, is reported here and left out.
    */
   async function change(client: Client, id: Id): Promise<Changed | null> {
-    const job = await client.query(api.job, { secret: secret(), id });
+    const job = await client.query(api.job, { secret: secret(), id, ...scope });
     if (!job || job.status === 'closed') return null;
     const log = join(LOGS, `${id}.log`);
     const fd = openSync(log, 'a');
@@ -127,7 +130,7 @@ export function feedbackRunner(options: RunnerOptions) {
       ], { cwd: CLONE, stdio: ['ignore', fd, fd] });
       const reply = existsSync(join(dir, 'reply.md')) ? readFileSync(join(dir, 'reply.md'), 'utf8').trim() : '';
       // Removed from the app while Claude worked: nothing of it lands.
-      if ((await client.query(api.job, { secret: secret(), id }))?.status === 'closed') {
+      if ((await client.query(api.job, { secret: secret(), id, ...scope }))?.status === 'closed') {
         reset(start);
         return null;
       }
@@ -187,7 +190,7 @@ export function feedbackRunner(options: RunnerOptions) {
   async function drain(client: Client) {
     mkdirSync(LOGS, { recursive: true });
     const seen = new Set<string>();
-    const next = async () => (await client.query(api.queue, { secret: secret() })).filter((id) => !seen.has(id));
+    const next = async () => (await client.query(api.queue, { secret: secret(), ...scope })).filter((id) => !seen.has(id));
     let waiting = await next();
     if (!waiting.length) return 0;
     git('fetch', '-q', 'origin');
@@ -234,7 +237,7 @@ export function feedbackRunner(options: RunnerOptions) {
       }
       if (again) { again = false; void go(); }
     };
-    client.onUpdate(api.queue, { secret: secret() }, (waiting) => { if (waiting.length) void go(); }, (error) => console.error(error));
+    client.onUpdate(api.queue, { secret: secret(), ...scope }, (waiting) => { if (waiting.length) void go(); }, (error) => console.error(error));
   }
 
   /**
@@ -253,7 +256,7 @@ export function feedbackRunner(options: RunnerOptions) {
     if (!existsSync(join(CLONE, '.env.local')) && existsSync(join(source, '.env.local'))) symlinkSync(join(source, '.env.local'), join(CLONE, '.env.local'));
     mkdirSync(LOGS, { recursive: true });
     const app: RegisteredApp = {
-      name, clone: CLONE, script: options.script ?? relative(source, process.argv[1]), convexUrl, queue: getFunctionName(api.queue), secretVariable,
+      name, clone: CLONE, script: options.script ?? relative(source, process.argv[1]), convexUrl, queue: getFunctionName(api.queue), secretVariable, ...(options.app ? { args: { app: options.app } } : {}),
     };
     register([...registered().filter((a) => a.name !== name), app]);
 

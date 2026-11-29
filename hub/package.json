@@ -1,0 +1,7 @@
+{
+  "name": "feedback-hub",
+  "private": true,
+  "description": "The feedback hub: a Convex backend for change requests from apps without one of their own.",
+  "scripts": { "deploy": "convex deploy" },
+  "dependencies": { "convex": "^1.49.0" }
+}
