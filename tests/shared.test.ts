@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { aspectOf } from '../src/convex';
 import { describeRequest, FINISHED, WAITING } from '../src/shared';
 
-const who = { app: 'Mise', person: 'Jackie' };
+const who = { app: 'Pantry', person: 'Sam' };
 
 describe('describeRequest', () => {
   test('Claude gets the note, where it was sent from, and the screenshot', () => {
     const prompt = describeRequest({ note: 'Make the button wine', context: { screen: 'Recipes › Soup', version: '0.1.0 (1)', device: 'iPhone', system: 'iOS 26.1' }, messages: [] }, '/tmp/r', who);
-    expect(prompt).toStartWith("You're working on Mise, in this repository. Jackie sent a change request");
+    expect(prompt).toStartWith("You're working on Pantry, in this repository. Sam sent a change request");
     expect(prompt).toContain('- Sent from: the iPhone app');
     expect(prompt).toContain('- Screen: Recipes › Soup');
     expect(prompt).toContain('- Device: iPhone, iOS 26.1');
@@ -21,7 +21,7 @@ describe('describeRequest', () => {
       messages: [{ from: 'claude', text: 'Which button?', at: 1 }, { from: 'you', text: 'The one at the top.', at: 2 }],
     }, '/tmp/r', who);
     expect(prompt).toContain('- Sent from: the website');
-    expect(prompt).toContain('You said:\nWhich button?\n\nJackie answered:\nThe one at the top.');
+    expect(prompt).toContain('You said:\nWhich button?\n\nSam answered:\nThe one at the top.');
   });
 });
 

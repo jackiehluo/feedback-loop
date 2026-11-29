@@ -34,7 +34,7 @@ export type Landing = {
 };
 
 export type RunnerOptions = {
-  /** A short name for the app, like "mise": the clone is ~/Code/.<name>-change-requests and the agent com.<name>.change-requests. */
+  /** A short name for the app, like "pantry": the clone is ~/Code/.<name>-change-requests and the agent com.<name>.change-requests. */
   name: string;
   /** The Convex deployment the apps send to. */
   convexUrl: string;

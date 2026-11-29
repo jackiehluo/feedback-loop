@@ -30,12 +30,12 @@ Set `CHANGE_REQUEST_RUNNER_SECRET` in Convex and in the app's `.env.local` to th
 
 ## iPhone
 
-Add the package (`https://github.com/jackiehluo/feedback-loop`) and start it once you're signed in:
+Add the package (`https://github.com/jackiehluo/feedback-loop`, this repository) and start it once you're signed in:
 
 ```swift
 import FeedbackLoop
 
-ChangeRequests.shared.configure(backend: ConvexHTTPBackend(url: convexURL, token: { session?.token }), appName: "Ombu",
+ChangeRequests.shared.configure(backend: ConvexHTTPBackend(url: convexURL, token: { session?.token }), appName: "Pantry",
   style: FeedbackStyle(accent: .indigo))
 ChangeRequests.shared.start()
 Task { await ChangeRequests.shared.refresh() }
@@ -63,13 +63,13 @@ import { feedbackRunner } from 'feedback-loop/runner';
 import { api } from '../convex/_generated/api';
 
 feedbackRunner({
-  name: 'ombu',
+  name: 'pantry',
   convexUrl: 'https://your-deployment.convex.cloud',
   api: api.changeRequests,
-  prompt: (job, dir) => `${describeRequest(job, dir, { app: 'Ombu', person: 'Jackie' })}
+  prompt: (job, dir) => `${describeRequest(job, dir, { app: 'Pantry', person: 'Sam' })}
 Make the change, run the tests, and commit to main. Don't push; the runner does.
 
-${replyInstructions(dir, 'Jackie')}`,
+${replyInstructions(dir, 'Sam')}`,
   // Checks the batch before it's pushed, and ships it anywhere else; returns where to see it.
   land: ({ run }) => { run('bun', ['test']); return 'It’s live once Vercel deploys.'; },
 }).main();

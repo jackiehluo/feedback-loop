@@ -39,7 +39,7 @@ import UIKit
   }
 }
 
-/// How the editor and the list look: the app's own colors. The defaults are warm neutrals with a wine accent.
+/// How the editor and the list look: the app's own colors. The defaults are warm neutrals with a deep red accent.
 public struct FeedbackStyle: Sendable {
   public var ink: Color
   public var muted: Color

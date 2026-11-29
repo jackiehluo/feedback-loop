@@ -6,7 +6,7 @@ import UIKit
 /// say what to change. It goes to the server, where the runner hands it to Claude; the request says when it's done, or
 /// what Claude asks, which you answer from it. Only accounts the server allows see any of it. Mirrors src/convex.ts.
 ///
-///     ChangeRequests.shared.configure(backend: server, appName: "Mise", style: FeedbackStyle(accent: .brown))
+///     ChangeRequests.shared.configure(backend: server, appName: "Pantry", style: FeedbackStyle(accent: .brown))
 ///     ChangeRequests.shared.start()
 ///     Task { await ChangeRequests.shared.refresh() }
 @MainActor @Observable public final class ChangeRequests {
