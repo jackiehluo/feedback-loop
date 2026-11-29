@@ -307,8 +307,13 @@ export function feedbackRunner(options: RunnerOptions) {
     spawnSync('launchctl', ['bootout', `${domain()}/${OLD_AGENT}`], { stdio: 'ignore' });
     rmSync(OLD_PLIST, { force: true });
   }
+  /** Stops the runner if it's loaded and starts it from the plist. bootout returns before launchd has let go of the
+   * service, and bootstrapping it meanwhile fails with an I/O error, so this waits until it's gone. */
   function restart() {
-    spawnSync('launchctl', ['bootout', `${domain()}/${LABEL}`], { stdio: 'ignore' });
+    const service = `${domain()}/${LABEL}`;
+    spawnSync('launchctl', ['bootout', service], { stdio: 'ignore' });
+    for (let i = 0; i < 50 && spawnSync('launchctl', ['print', service], { stdio: 'ignore' }).status === 0; i++)
+      spawnSync('sleep', ['0.1']);
     run('launchctl', ['bootstrap', domain(), PLIST]);
   }
 
