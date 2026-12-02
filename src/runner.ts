@@ -9,7 +9,7 @@
 //                                             runner runs this when the app has requests.
 //   bun scripts/change-requests.ts watch      Waits for requests and works them, on its own, without the runner.
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { ConvexClient } from 'convex/browser';
@@ -69,6 +69,11 @@ export function simulator() {
   return list.match(/iPhone [^(]+/)?.[0].trim() ?? 'iPhone 17';
 }
 
+/** What Claude Code prints when the login's usage limit is reached, like "You've hit your 5-hour limit · resets 11:30pm". */
+export const usageLimited = (output: string) => /hit your .*limit|usage limit reached/i.test(output);
+/** How long a request waits before Claude tries it again at a usage limit. */
+const LIMIT_RETRY = 15 * 60_000;
+
 export function feedbackRunner(options: RunnerOptions) {
   const { name, convexUrl, api, prompt, land: ship, secretVariable = 'CHANGE_REQUEST_RUNNER_SECRET', batch: BATCH = 5, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = options;
   const CONVEX_URL = process.env.CHANGE_REQUEST_CONVEX_URL ?? convexUrl;
@@ -123,11 +128,16 @@ export function feedbackRunner(options: RunnerOptions) {
     try {
       await report(client, id, 'working');
       if (job.image) writeFileSync(join(dir, 'screenshot.jpg'), new Uint8Array(await (await fetch(job.image)).arrayBuffer()));
-      run('claude', [
-        '-p', prompt(job, dir), '--add-dir', dir, '--max-turns', '150',
-        '--allowedTools', 'Bash Read Edit Write Glob Grep WebFetch WebSearch',
-        '--settings', JSON.stringify({ includeCoAuthoredBy: false, attribution: { commit: '', pr: '' } }),
-      ], { cwd: CLONE, stdio: ['ignore', fd, fd] });
+      // A usage limit isn't the request's doing: it goes back in line and Claude tries again until the limit resets.
+      while (!claude(prompt(job, dir), dir, fd, log)) {
+        reset(start);
+        rmSync(join(dir, 'reply.md'), { force: true });
+        await report(client, id, 'open');
+        console.log(`${id} waits for Claude's usage limit to reset`);
+        await new Promise((resolve) => setTimeout(resolve, LIMIT_RETRY));
+        if ((await client.query(api.job, { secret: secret(), id, ...scope }))?.status === 'closed') return null;
+        await report(client, id, 'working');
+      }
       const reply = existsSync(join(dir, 'reply.md')) ? readFileSync(join(dir, 'reply.md'), 'utf8').trim() : '';
       // Removed from the app while Claude worked: nothing of it lands.
       if ((await client.query(api.job, { secret: secret(), id, ...scope }))?.status === 'closed') {
@@ -151,6 +161,19 @@ export function feedbackRunner(options: RunnerOptions) {
       rmSync(dir, { recursive: true, force: true });
       closeSync(fd);
     }
+  }
+
+  /** Has Claude make the change, into the request's log. False when it stopped at the login's usage limit. */
+  function claude(text: string, dir: string, fd: number, log: string) {
+    const before = statSync(log).size;
+    const result = spawnSync('claude', [
+      '-p', text, '--add-dir', dir, '--max-turns', '150',
+      '--allowedTools', 'Bash Read Edit Write Glob Grep WebFetch WebSearch',
+      '--settings', JSON.stringify({ includeCoAuthoredBy: false, attribution: { commit: '', pr: '' } }),
+    ], { cwd: CLONE, stdio: ['ignore', fd, fd] });
+    if (result.status === 0) return true;
+    if (usageLimited(readFileSync(log).subarray(before).toString())) return false;
+    throw new Error('Claude Code stopped with an error');
   }
 
   function reset(sha: string) {
