@@ -192,6 +192,8 @@ export function feedbackRunner(options: RunnerOptions) {
         files, git, run: (command, args) => { run(command, args, logged); },
         building: async () => { for (const c of changed) await report(client, c.id, 'building'); },
       })) || 'It’s live once it deploys, in a few minutes.';
+      // The changes are all committed; what the checks and builds left behind (lockfiles, generated code) isn't one of them.
+      reset('HEAD');
       git('pull', '-q', '--rebase', 'origin', 'main');
       git('push', '-q', 'origin', 'HEAD:main');
       const sha = git('rev-parse', '--short', 'HEAD');
