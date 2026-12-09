@@ -236,7 +236,7 @@ import UIKit
     var request = URLRequest(url: target)
     request.httpMethod = "POST"
     request.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
-    let (body, response) = try await URLSession.shared.upload(for: request, from: data)
+    let (body, response) = try await Network.upload(for: request, from: data)
     guard (response as? HTTPURLResponse)?.statusCode == 200, let upload = try? JSONDecoder().decode(Upload.self, from: body)
     else { throw FeedbackError(message: "The screenshot didn’t upload. Try again.") }
     let info = Bundle.main.infoDictionary

@@ -36,7 +36,7 @@ import UIKit
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     if let token = token() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     request.httpBody = try Self.body(path, args, scope: scope)
-    let (data, _) = try await URLSession.shared.data(for: request)
+    let (data, _) = try await Network.data(for: request)
     if let failure = try? JSONDecoder().decode(Failure.self, from: data), failure.status != "success" {
       throw FeedbackError(message: failure.errorData ?? failure.errorMessage ?? "The server had a problem. Try again.")
     }
@@ -48,6 +48,25 @@ import UIKit
     var merged = (try JSONSerialization.jsonObject(with: JSONEncoder().encode(args))) as? [String: Any] ?? [:]
     for (key, value) in scope { merged[key] = value }
     return try JSONSerialization.data(withJSONObject: ["path": path, "args": merged, "format": "json"])
+  }
+}
+
+/// The network, tried twice: a phone back from the background often finds its old connection gone ("The network
+/// connection was lost"), and the second try opens a new one. What still fails reads as a plain problem, not URLError's.
+enum Network {
+  static func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    try await twice { try await URLSession.shared.data(for: request) }
+  }
+  static func upload(for request: URLRequest, from data: Data) async throws -> (Data, URLResponse) {
+    try await twice { try await URLSession.shared.upload(for: request, from: data) }
+  }
+  private static func twice<T>(_ attempt: () async throws -> T) async throws -> T {
+    do { return try await attempt() } catch let error as URLError where error.code != .cancelled {
+      try? await Task.sleep(for: .milliseconds(600))
+      do { return try await attempt() } catch is URLError {
+        throw FeedbackError(message: "Couldn’t connect. Check your connection and try again.")
+      }
+    }
   }
 }
 
