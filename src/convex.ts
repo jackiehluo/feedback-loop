@@ -21,6 +21,8 @@ export function feedbackTable(users: string | null = 'users') {
     note: v.string(),
     /** The drawn-on screenshot; feedback in words alone has none. */
     storageId: v.optional(v.id('_storage')),
+    /** Who said it, when the app says: someone other than the account it's sent from, like a customer. */
+    from: v.optional(v.string()),
     context: v.any(),
     status: v.string(),
     reply: v.optional(v.string()),
@@ -34,7 +36,7 @@ export function feedbackTable(users: string | null = 'users') {
 type QueryCtx = GenericQueryCtx<any>;
 type MutationCtx = GenericMutationCtx<any>;
 type Row = {
-  _id: string; _creationTime: number; userId: string; note: string; storageId?: string; context?: { device?: string } & Record<string, unknown>;
+  _id: string; _creationTime: number; userId: string; note: string; storageId?: string; from?: string; context?: { device?: string } & Record<string, unknown>;
   status: string; reply?: string; messages?: Message[]; dismissed?: boolean;
 };
 
@@ -98,12 +100,13 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
 
     /** A request: what to change, in words, and the screenshot drawn on when there is one. */
     send: mutationGeneric({
-      args: { note: v.string(), storageId: v.optional(v.id('_storage')), context: v.optional(context), ...scope },
-      handler: async (ctx, { note, storageId, context = {}, app, key }) => {
+      args: { note: v.string(), storageId: v.optional(v.id('_storage')), context: v.optional(context), from: v.optional(v.string()), ...scope },
+      handler: async (ctx, { note, storageId, context = {}, from, app, key }) => {
         const userId = await sender(ctx, { app, key });
         if (!note.trim()) throw new ConvexError('Say what to change.');
         if (note.length > 4000) throw new ConvexError('That’s too long for one request.');
-        return (await ctx.db.insert(table, { userId, note: note.trim(), storageId, context, status: 'open', messages: [] } as any)) as GenericId<Table>;
+        const who = from?.trim().slice(0, 80) || undefined;
+        return (await ctx.db.insert(table, { userId, note: note.trim(), storageId, from: who, context, status: 'open', messages: [] } as any)) as GenericId<Table>;
       },
     }),
 
@@ -176,7 +179,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
         const r = await get(ctx, id);
         if (!r) return null;
         return {
-          note: r.note, context: r.context, status: r.dismissed ? 'closed' : r.status, messages: r.messages ?? [],
+          note: r.note, from: r.from ?? null, context: r.context, status: r.dismissed ? 'closed' : r.status, messages: r.messages ?? [],
           image: await imageOf(ctx, r),
         };
       },

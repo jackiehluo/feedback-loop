@@ -55,8 +55,9 @@ test('a request in words alone has no screenshot, and says where it was said', a
   const user = await t.run((ctx) => ctx.db.insert('users', {}));
   const me = t.withIdentity({ subject: user });
   const id = await me.mutation(api.send, { note: 'The receipt email never came' });
-  const other = await me.mutation(api.send, { note: 'Dark mode, please', context: { via: 'the feedback form', platform: 'web' } });
-  expect(await t.query(api.job, { secret: 'secret', id })).toMatchObject({ note: 'The receipt email never came', image: null });
+  const other = await me.mutation(api.send, { note: 'Dark mode, please', from: 'Ana', context: { via: 'the feedback form', platform: 'web' } });
+  expect(await t.query(api.job, { secret: 'secret', id })).toMatchObject({ note: 'The receipt email never came', image: null, from: null });
+  expect(await t.query(api.job, { secret: 'secret', id: other })).toMatchObject({ from: 'Ana' });
   expect((await t.query(api.job, { secret: 'secret', id: other }))?.context).toEqual({ via: 'the feedback form', platform: 'web' });
   const rows = await me.query(api.mine, {});
   expect(rows.map((r: { image: string | null }) => r.image)).toEqual([null, null]);

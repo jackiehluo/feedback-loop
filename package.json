@@ -1,18 +1,21 @@
 {
   "name": "feedback-loop",
-  "version": "0.4.0",
-  "description": "Ask for a change from inside your app, on a screenshot or in words, and Claude makes it: iPhone and web editors, a Convex backend, and a runner for your Mac.",
+  "version": "0.5.0",
+  "description": "Ask for a change from inside your app, on a screenshot or in words from any text it has, and Claude makes it: a client, iPhone and web editors, a Convex backend, and a runner for your Mac.",
   "type": "module",
   "license": "MIT",
   "exports": {
     ".": "./src/shared.ts",
     "./convex": "./src/convex.ts",
+    "./client": "./src/client.ts",
     "./react": "./src/react.tsx",
     "./style.css": "./src/style.css",
     "./runner": "./src/runner.ts",
     "./agent": "./src/agent.ts"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "scripts": {
     "test": "bun test ./tests",
     "typecheck": "tsc --noEmit -p ."

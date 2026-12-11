@@ -16,8 +16,8 @@ describe('describeRequest', () => {
   });
 
   test('feedback in words alone sends Claude to the app, not a screenshot', () => {
-    const prompt = describeRequest({ note: 'The receipt never came', context: { via: 'the feedback form', platform: 'web' }, messages: [], image: null }, '/tmp/r', who);
-    expect(prompt).toContain('Sam sent feedback, in their own words:');
+    const prompt = describeRequest({ note: 'The receipt never came', context: { via: 'the feedback form', platform: 'web' }, messages: [], image: null, from: 'Ana' }, '/tmp/r', who);
+    expect(prompt).toContain('Ana sent feedback, in their own words:');
     expect(prompt).toContain('- Sent from: the feedback form');
     expect(prompt).toContain("There's no screenshot");
     expect(prompt).not.toContain('screenshot.jpg');

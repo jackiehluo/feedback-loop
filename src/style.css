@@ -38,7 +38,6 @@
 .change-request-message p{margin:2px 0 0;white-space:pre-wrap}
 .change-request-detail .change-request-compose{margin-top:24px;width:100%}
 .change-request-blank{display:grid;place-items:center;color:var(--fl-faint)}
-.change-request-dialog h2+.change-request-compose{margin-top:16px;width:100%}
 .change-request-remove{justify-self:start;margin-top:24px;border:0;background:none;padding:0;color:var(--fl-danger);font-size:13px;cursor:pointer}
 button.change-request-sent{cursor:pointer;color:var(--fl-ink);font:inherit;font-size:13px}
 

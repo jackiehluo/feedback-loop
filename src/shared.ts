@@ -10,7 +10,7 @@ export const WAITING: RequestStatus[] = ['open', 'working', 'building'];
 export type Message = { from: 'claude' | 'you'; text: string; at: number };
 export type RequestContext = { screen?: string; version?: string; device?: string; system?: string; platform?: string; via?: string };
 /** A request as the runner gets it; `image` is null for one sent in words alone. */
-export type Job = { note: string; context?: RequestContext; messages: Message[]; image?: string | null };
+export type Job = { note: string; context?: RequestContext; messages: Message[]; image?: string | null; from?: string | null };
 
 /**
  * The start of Claude's prompt: who asked for what, from where, the screenshot if they sent one, and the thread so far. The app adds how
@@ -27,7 +27,7 @@ export function describeRequest(request: Job, dir: string, { app, person }: { ap
     ['Device', [c.device, c.system].filter(Boolean).join(', ')],
   ].filter(([, value]) => value).map(([k, value]) => `- ${k}: ${value}`).join('\n');
   const thread = request.messages.map((m) => `${m.from === 'claude' ? 'You said' : `${person} answered`}:\n${m.text}`).join('\n\n');
-  return `You're working on ${app}, in this repository. ${person} sent ${pictured ? 'a change request from inside the app' : 'feedback, in their own words'}:
+  return `You're working on ${app}, in this repository. ${request.from || person} sent ${pictured ? 'a change request from inside the app' : 'feedback, in their own words'}:
 
 ${request.note}
 

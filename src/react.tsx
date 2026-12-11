@@ -6,8 +6,8 @@ import { ArrowLeft, ArrowUp, Eraser, MessageSquareText, Undo2, X } from 'lucide-
 import type { Message } from './shared';
 
 // Asking for a change from the web, as on iPhone: press ⌘⇧E (Ctrl+Shift+E elsewhere), draw on the page as it was, say
-// what to change, and send; or say it in words alone, from the list or from the app's own form (useSendFeedback). The
-// runner hands it to Claude, and the list shows where each stands and answers Claude.
+// what to change, and send. The runner hands it to Claude, and the list shows where each stands and answers Claude.
+// Feedback in words from the app's own text, in any shape, goes through feedback-loop/client.
 // Only the account the server allows sees any of it. Mirrors Sources/FeedbackLoop on iPhone. Style it with the
 // --fl-* variables in style.css.
 
@@ -46,7 +46,7 @@ export function FeedbackLoop({ scope = {}, ...props }: Parameters<typeof Loop>[0
   return <ScopeContext.Provider value={scope}><Loop {...props} /></ScopeContext.Provider>;
 }
 
-function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Write what to change, or press ⌘⇧E on any page to draw on it.' }: {
+function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Press ⌘⇧E on any page to ask for a change.' }: {
   api: FeedbackApi;
   /** Whether the list is open, from the app's own menu item, and how it closes. */
   listing: boolean; onListing: (open: boolean) => void;
@@ -92,20 +92,7 @@ function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 
 /** The page you're on, like “Recipes › /recipes/soup”. */
 const here = () => [document.title, location.pathname + location.search].filter(Boolean).join(' › ');
 /** Where a request from this page was sent from. */
-const sentFrom = (screen = here()): Context => ({ screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' });
-
-/**
- * Sends feedback in words, without a screenshot, from the app's own form or button: `send('The receipt never came',
- * { via: 'the contact form' })`. It records the page it was sent from, and goes to Claude like any other request.
- */
-export function useSendFeedback(api: Pick<FeedbackApi, 'send'>, scope?: Scope) {
-  const inherited = useContext(ScopeContext);
-  const send = useMutation(api.send);
-  return async (note: string, context: Context = {}) => {
-    if (!note.trim()) throw new Error('Say what to change.');
-    return await send({ ...(scope ?? inherited), note, context: { ...sentFrom(), ...context } });
-  };
-}
+const sentFrom = (screen: string): Context => ({ screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' });
 
 /** The page as it looks now: what's in the window, at up to twice its size. */
 async function capture() {
@@ -248,14 +235,10 @@ function browser() {
 const LABELS: Record<string, string> = { open: 'Waiting', working: 'Working', building: 'Building', replied: 'Replied', done: 'Done', failed: 'Failed', closed: 'Closed' };
 const finished = (status: string) => ['replied', 'done', 'failed', 'closed'].includes(status);
 
-/**
- * Your requests, those Claude is still on first; one opens to its screenshot and what Claude and you said. A field at
- * the top asks for a change in words, about the page under the list.
- */
+/** Your requests, those Claude is still on first; one opens to its screenshot (if it has one) and what Claude and you said. */
 function Requests({ api, Modal, title, hint, onClose }: { api: FeedbackApi; Modal: ComponentType<ModalProps>; title: string; hint: string; onClose: () => void }) {
   const scope = useContext(ScopeContext);
   const sent = useQuery(api.mine, scope);
-  const send = useSendFeedback(api);
   const [open, setOpen] = useState<string>();
   const shown = sent?.find((r) => r.id === open);
   const rows = [...(sent ?? []).filter((r) => !finished(r.status)), ...(sent ?? []).filter((r) => finished(r.status))];
@@ -263,7 +246,6 @@ function Requests({ api, Modal, title, hint, onClose }: { api: FeedbackApi; Moda
     <Modal title={title} onClose={onClose}>
       {shown ? <Request api={api} title={title} request={shown} onBack={() => setOpen(undefined)} /> : <>
         <h2>{title}</h2>
-        <Compose placeholder="What should change?" label="Ask in words" onSend={(note) => send(note)} />
         {sent && !sent.length && <p className="change-request-empty muted">None yet. {hint}</p>}
         <ul className="change-requests">
           {rows.map((r) => (

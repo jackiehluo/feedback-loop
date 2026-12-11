@@ -3,8 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Asking for a change to the app from inside it, an ask: take a screenshot, and the editor opens on it to draw on and
-/// say what to change; or write it in words alone, in the field atop your asks, or from the app's own form with
-/// `send(note:via:)`. It goes to the server, where the runner hands it to Claude; the request says when it's done, or
+/// say what to change. Feedback in words from the app's own text, in any shape, goes through FeedbackClient. It goes to the server, where the runner hands it to Claude; the request says when it's done, or
 /// what Claude asks, which you answer from it. Only accounts the server allows see any of it. Mirrors src/convex.ts.
 ///
 ///     ChangeRequests.shared.configure(backend: server, appName: "Pantry", style: FeedbackStyle(accent: .brown))
@@ -147,11 +146,10 @@ import UIKit
     return chain
   }
 
-  /// Your asks, in a sheet over whatever is showing; one written there is about what's under it.
+  /// Your asks, in a sheet over whatever is showing.
   public func showList(over window: UIWindow) {
     guard let top = window.rootViewController.flatMap({ Self.presented(from: $0).last }) else { return }
-    let screen = top is EditorHost ? "" : Self.screen(window)
-    let host = UIHostingController(rootView: NavigationStack { ChangeRequestsView(screen: screen) }.tint(style.accent))
+    let host = UIHostingController(rootView: NavigationStack { ChangeRequestsView() }.tint(style.accent))
     host.sheetPresentationController?.prefersGrabberVisible = true
     host.sheetPresentationController?.preferredCornerRadius = 28
     top.present(host, animated: true)
@@ -229,7 +227,7 @@ import UIKit
   // MARK: Sending
 
   struct Context: Encodable { var screen: String?; var version: String?; var device: String; var system: String; var via: String? }
-  struct SendArgs: Encodable { var note: String; var storageId: String?; var context: Context }
+  struct SendArgs: Encodable { var note: String; var storageId: String?; var context: Context; var from: String? }
 
   /// A drawn-on screenshot and what to change, from the editor.
   public func send(_ image: UIImage, note: String, screen: String) async throws {
@@ -243,26 +241,19 @@ import UIKit
     let (body, response) = try await Network.upload(for: request, from: data)
     guard (response as? HTTPURLResponse)?.statusCode == 200, let upload = try? JSONDecoder().decode(Upload.self, from: body)
     else { throw FeedbackError(message: "The screenshot didn’t upload. Try again.") }
-    let _: Ignored? = try await mutation("send", Self.sendArgs(note: note, storageId: upload.storageId, screen: screen, via: nil))
+    let _: Ignored? = try await mutation("send", Self.sendArgs(note: note, storageId: upload.storageId, screen: screen))
     await load()
   }
 
-  /// Feedback in words alone, without a screenshot: from the field atop your asks, or the app's own form or button, with
-  /// `via` naming it ("the feedback form"). It goes to Claude like any other ask.
-  public func send(note: String, screen: String = "", via: String? = nil) async throws {
-    guard !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FeedbackError(message: "Say what to change.") }
-    let _: Ignored? = try await mutation("send", Self.sendArgs(note: note, storageId: nil, screen: screen, via: via))
-    await load()
-  }
-
-  /// What `send` carries: the note, the screenshot if there is one, and where it was sent from.
-  static func sendArgs(note: String, storageId: String?, screen: String, via: String?) -> SendArgs {
+  /// What `send` carries: the note, the screenshot if there is one, who said it, and where it was sent from.
+  static func sendArgs(note: String, storageId: String?, screen: String, from: String? = nil, via: String? = nil) -> SendArgs {
     let info = Bundle.main.infoDictionary
     let version = (info?["CFBundleShortVersionString"] as? String).map { "\($0) (\(info?["CFBundleVersion"] as? String ?? "?"))" }
     let context = Context(
       screen: screen.isEmpty ? nil : screen, version: version, device: UIDevice.current.model,
       system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)", via: via?.isEmpty == false ? via : nil)
-    return SendArgs(note: note, storageId: storageId, context: context)
+    let who = from?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return SendArgs(note: note, storageId: storageId, context: context, from: who?.isEmpty == false ? who : nil)
   }
 }
 
@@ -469,13 +460,11 @@ private struct Sketch: UIViewRepresentable {
 }
 
 /// Your requests, those Claude is on above those it's finished, each with its screenshot. Tap one for the whole of
-/// it; swipe one away to remove it. A field at the bottom asks for a change in words.
+/// it; swipe one away to remove it.
 public struct ChangeRequestsView: View {
   private var style: FeedbackStyle { ChangeRequests.shared.style }
   var requests = ChangeRequests.shared
-  /// What's showing under the list, which an ask written here is about.
-  let screen: String
-  public init(screen: String = "") { self.screen = screen }
+  public init() {}
   @State private var open: ChangeRequests.Sent?
 
   public var body: some View {
@@ -494,10 +483,6 @@ public struct ChangeRequestsView: View {
       .background(style.paper).navigationTitle("Asks").navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .navigationDestination(item: $open) { ChangeRequestDetail(id: $0.id, fallback: $0) }
-      .safeAreaInset(edge: .bottom) {
-        ComposeField(placeholder: "What should change?") { try await requests.send(note: $0, screen: screen) }
-          .padding(.horizontal, 20).padding(.vertical, 8).background(style.paper)
-      }
       .task { await requests.load() }
       .refreshable { await requests.load() }
   }
@@ -527,7 +512,7 @@ public struct ChangeRequestsView: View {
   private var empty: some View {
     VStack(spacing: 6) {
       Text("No asks yet").font(.subheadline).foregroundStyle(style.ink)
-      Text("Write what should change below, or take a screenshot in \(requests.appName) to draw on it.").font(.footnote).foregroundStyle(style.muted)
+      Text("Take a screenshot in \(requests.appName) to ask for a change.").font(.footnote).foregroundStyle(style.muted)
     }.multilineTextAlignment(.center).padding(.horizontal, 40)
   }
 
