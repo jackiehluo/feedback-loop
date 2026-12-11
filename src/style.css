@@ -13,7 +13,7 @@
 .change-request-compose{width:min(640px,100%);margin:0 auto}
 .change-request-problem{margin:0 0 8px 12px;font-size:13px;color:var(--fl-danger)}
 .change-request-field{display:flex;align-items:flex-end;background:var(--fl-surface);border:1px solid var(--fl-line);border-radius:12px}
-.change-request-field textarea{flex:1;border:0;background:transparent;resize:none;padding:12px;font-size:15px;line-height:1.4;field-sizing:content;max-height:8lh;color:var(--fl-ink);outline:none}
+.change-request-field textarea{flex:1;border:0;font-family:inherit;background:transparent;resize:none;padding:12px;font-size:15px;line-height:1.4;field-sizing:content;max-height:8lh;color:var(--fl-ink);outline:none}
 .change-request-send{flex:none;width:28px;height:28px;margin:8px;border:0;border-radius:var(--fl-r-full);background:var(--fl-accent);color:var(--fl-surface);display:grid;place-items:center;cursor:pointer}
 .change-request-send:disabled{opacity:.3}
 .change-request-sent{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);margin:0;padding:8px 16px;background:var(--fl-surface);border:1px solid var(--fl-line);border-radius:var(--fl-r-full);font-size:13px;box-shadow:0 1px 4px var(--fl-hairline);z-index:50;animation:fl-appear var(--fl-base) var(--fl-ease)}
@@ -37,6 +37,8 @@
 .change-request-message small{font-size:12px;color:var(--fl-muted)}
 .change-request-message p{margin:2px 0 0;white-space:pre-wrap}
 .change-request-detail .change-request-compose{margin-top:24px;width:100%}
+.change-request-blank{display:grid;place-items:center;color:var(--fl-faint)}
+.change-request-dialog h2+.change-request-compose{margin-top:16px;width:100%}
 .change-request-remove{justify-self:start;margin-top:24px;border:0;background:none;padding:0;color:var(--fl-danger);font-size:13px;cursor:pointer}
 button.change-request-sent{cursor:pointer;color:var(--fl-ink);font:inherit;font-size:13px}
 

@@ -43,4 +43,14 @@ final class ChangeRequestsTests: XCTestCase {
     XCTAssertEqual(body["path"] as? String, "changeRequests:answer")
     XCTAssertEqual(body["args"] as? [String: String], ["id": "k1", "text": "hi", "app": "ombu", "key": "s"])
   }
+
+  /// An ask in words alone leaves the screenshot out, rather than sending null, which the server would turn down.
+  @MainActor func testWordsAloneSendNoScreenshot() throws {
+    let args = ChangeRequests.sendArgs(note: "The receipt never came", storageId: nil, screen: "", via: "the feedback form")
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(args)) as? [String: Any])
+    XCTAssertNil(body["storageId"])
+    let context = try XCTUnwrap(body["context"] as? [String: Any])
+    XCTAssertNil(context["screen"])
+    XCTAssertEqual(context["via"] as? String, "the feedback form")
+  }
 }

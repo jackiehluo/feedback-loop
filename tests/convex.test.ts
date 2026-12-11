@@ -49,3 +49,15 @@ test('cancelling one Claude is on closes it, and the runner leaves it be', async
   expect(await me.query(api.mine, {})).toEqual([]);
   expect(await t.query(api.queue, { secret: 'secret' })).toEqual([]);
 });
+
+test('a request in words alone has no screenshot, and says where it was said', async () => {
+  const t = convexTest(schema, modules);
+  const user = await t.run((ctx) => ctx.db.insert('users', {}));
+  const me = t.withIdentity({ subject: user });
+  const id = await me.mutation(api.send, { note: 'The receipt email never came' });
+  const other = await me.mutation(api.send, { note: 'Dark mode, please', context: { via: 'the feedback form', platform: 'web' } });
+  expect(await t.query(api.job, { secret: 'secret', id })).toMatchObject({ note: 'The receipt email never came', image: null });
+  expect((await t.query(api.job, { secret: 'secret', id: other }))?.context).toEqual({ via: 'the feedback form', platform: 'web' });
+  const rows = await me.query(api.mine, {});
+  expect(rows.map((r: { image: string | null }) => r.image)).toEqual([null, null]);
+});

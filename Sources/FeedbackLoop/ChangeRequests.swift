@@ -3,7 +3,8 @@ import SwiftUI
 import UIKit
 
 /// Asking for a change to the app from inside it, an ask: take a screenshot, and the editor opens on it to draw on and
-/// say what to change. It goes to the server, where the runner hands it to Claude; the request says when it's done, or
+/// say what to change; or write it in words alone, in the field atop your asks, or from the app's own form with
+/// `send(note:via:)`. It goes to the server, where the runner hands it to Claude; the request says when it's done, or
 /// what Claude asks, which you answer from it. Only accounts the server allows see any of it. Mirrors src/convex.ts.
 ///
 ///     ChangeRequests.shared.configure(backend: server, appName: "Pantry", style: FeedbackStyle(accent: .brown))
@@ -34,7 +35,7 @@ import UIKit
     public var messages: [Message]?
     /// Width over height, for a screenshot from the website; one from the phone is the phone's shape.
     public var aspect: Double?
-    /// The drawn-on screenshot.
+    /// The drawn-on screenshot; none for an ask in words alone.
     public var image: String?
     public init(id: String, at: Double, note: String, status: String, reply: String? = nil, messages: [Message]? = nil, aspect: Double? = nil, image: String? = nil) {
       (self.id, self.at, self.note, self.status, self.reply, self.messages, self.aspect, self.image) = (id, at, note, status, reply, messages, aspect, image)
@@ -146,10 +147,11 @@ import UIKit
     return chain
   }
 
-  /// Your asks, in a sheet over whatever is showing.
+  /// Your asks, in a sheet over whatever is showing; one written there is about what's under it.
   public func showList(over window: UIWindow) {
     guard let top = window.rootViewController.flatMap({ Self.presented(from: $0).last }) else { return }
-    let host = UIHostingController(rootView: NavigationStack { ChangeRequestsView() }.tint(style.accent))
+    let screen = top is EditorHost ? "" : Self.screen(window)
+    let host = UIHostingController(rootView: NavigationStack { ChangeRequestsView(screen: screen) }.tint(style.accent))
     host.sheetPresentationController?.prefersGrabberVisible = true
     host.sheetPresentationController?.preferredCornerRadius = 28
     top.present(host, animated: true)
@@ -226,10 +228,12 @@ import UIKit
 
   // MARK: Sending
 
+  struct Context: Encodable { var screen: String?; var version: String?; var device: String; var system: String; var via: String? }
+  struct SendArgs: Encodable { var note: String; var storageId: String?; var context: Context }
+
+  /// A drawn-on screenshot and what to change, from the editor.
   public func send(_ image: UIImage, note: String, screen: String) async throws {
     struct Upload: Decodable { var storageId: String }
-    struct Context: Encodable { var screen: String?; var version: String?; var device: String; var system: String }
-    struct Args: Encodable { var note: String; var storageId: String; var context: Context }
     guard let data = image.jpegData(compressionQuality: 0.8) else { throw FeedbackError(message: "Couldn’t save the screenshot.") }
     let address: String = try await mutation("uploadURL")
     guard let target = URL(string: address) else { throw FeedbackError(message: "The server had a problem. Try again.") }
@@ -239,14 +243,26 @@ import UIKit
     let (body, response) = try await Network.upload(for: request, from: data)
     guard (response as? HTTPURLResponse)?.statusCode == 200, let upload = try? JSONDecoder().decode(Upload.self, from: body)
     else { throw FeedbackError(message: "The screenshot didn’t upload. Try again.") }
+    let _: Ignored? = try await mutation("send", Self.sendArgs(note: note, storageId: upload.storageId, screen: screen, via: nil))
+    await load()
+  }
+
+  /// Feedback in words alone, without a screenshot: from the field atop your asks, or the app's own form or button, with
+  /// `via` naming it ("the feedback form"). It goes to Claude like any other ask.
+  public func send(note: String, screen: String = "", via: String? = nil) async throws {
+    guard !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw FeedbackError(message: "Say what to change.") }
+    let _: Ignored? = try await mutation("send", Self.sendArgs(note: note, storageId: nil, screen: screen, via: via))
+    await load()
+  }
+
+  /// What `send` carries: the note, the screenshot if there is one, and where it was sent from.
+  static func sendArgs(note: String, storageId: String?, screen: String, via: String?) -> SendArgs {
     let info = Bundle.main.infoDictionary
     let version = (info?["CFBundleShortVersionString"] as? String).map { "\($0) (\(info?["CFBundleVersion"] as? String ?? "?"))" }
     let context = Context(
       screen: screen.isEmpty ? nil : screen, version: version, device: UIDevice.current.model,
-      system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-    let _: Ignored? = try await mutation(
-      "send", Args(note: note, storageId: upload.storageId, context: context))
-    await load()
+      system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)", via: via?.isEmpty == false ? via : nil)
+    return SendArgs(note: note, storageId: storageId, context: context)
   }
 }
 
@@ -453,11 +469,13 @@ private struct Sketch: UIViewRepresentable {
 }
 
 /// Your requests, those Claude is on above those it's finished, each with its screenshot. Tap one for the whole of
-/// it; swipe one away to remove it.
+/// it; swipe one away to remove it. A field at the bottom asks for a change in words.
 public struct ChangeRequestsView: View {
   private var style: FeedbackStyle { ChangeRequests.shared.style }
   var requests = ChangeRequests.shared
-  public init() {}
+  /// What's showing under the list, which an ask written here is about.
+  let screen: String
+  public init(screen: String = "") { self.screen = screen }
   @State private var open: ChangeRequests.Sent?
 
   public var body: some View {
@@ -476,6 +494,10 @@ public struct ChangeRequestsView: View {
       .background(style.paper).navigationTitle("Asks").navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .navigationDestination(item: $open) { ChangeRequestDetail(id: $0.id, fallback: $0) }
+      .safeAreaInset(edge: .bottom) {
+        ComposeField(placeholder: "What should change?") { try await requests.send(note: $0, screen: screen) }
+          .padding(.horizontal, 20).padding(.vertical, 8).background(style.paper)
+      }
       .task { await requests.load() }
       .refreshable { await requests.load() }
   }
@@ -505,7 +527,7 @@ public struct ChangeRequestsView: View {
   private var empty: some View {
     VStack(spacing: 6) {
       Text("No asks yet").font(.subheadline).foregroundStyle(style.ink)
-      Text("Take a screenshot in \(requests.appName) to ask for a change.").font(.footnote).foregroundStyle(style.muted)
+      Text("Write what should change below, or take a screenshot in \(requests.appName) to draw on it.").font(.footnote).foregroundStyle(style.muted)
     }.multilineTextAlignment(.center).padding(.horizontal, 40)
   }
 
@@ -569,13 +591,17 @@ private struct ChangeRequestStatus: View {
   }
 }
 
-/// The drawn-on screenshot, top first, on a wash until it arrives.
+/// The drawn-on screenshot, top first, on a wash until it arrives; an ask in words alone shows a speech bubble.
 private struct ChangeRequestShot: View {
   private var style: FeedbackStyle { ChangeRequests.shared.style }
   let image: String?
   var body: some View {
     ZStack(alignment: .top) {
       style.wash
+      if image == nil {
+        Image(systemName: "text.bubble").font(.system(size: 15, weight: .light)).foregroundStyle(style.muted)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
       if let url = image.flatMap(URL.init(string:)) {
         GeometryReader { g in
           AsyncImage(url: url) { image in image.resizable().aspectRatio(contentMode: .fill) } placeholder: { Color.clear }
@@ -593,10 +619,6 @@ private struct ChangeRequestDetail: View {
   let id: String
   let fallback: ChangeRequests.Sent
   var requests = ChangeRequests.shared
-  @State private var draft = ""
-  @State private var sending = false
-  @State private var problem: String?
-  @FocusState private var typing: Bool
   private var request: ChangeRequests.Sent { requests.sent.first { $0.id == id } ?? fallback }
   /// What was said, or for a request from before the thread, Claude's one reply.
   private var thread: [ChangeRequests.Message] {
@@ -604,17 +626,18 @@ private struct ChangeRequestDetail: View {
     return request.reply.map { [ChangeRequests.Message(from: "claude", text: $0, at: request.at)] } ?? []
   }
   private var answerable: Bool { request.status == "replied" || request.status == "failed" }
-  private var ready: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending }
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        ChangeRequestShot(image: request.image).aspectRatio(request.aspect ?? 1206 / 2622, contentMode: .fit)
-          .frame(maxWidth: .infinity, maxHeight: 360)
-          .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(style.line, lineWidth: 1))
-          .frame(maxWidth: .infinity)
-        Text(request.note).font(.body).foregroundStyle(style.ink).padding(.top, 28)
+        if request.image != nil {
+          ChangeRequestShot(image: request.image).aspectRatio(request.aspect ?? 1206 / 2622, contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: 360)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(style.line, lineWidth: 1))
+            .frame(maxWidth: .infinity)
+        }
+        Text(request.note).font(.body).foregroundStyle(style.ink).padding(.top, request.image != nil ? 28 : 8)
         ChangeRequestStatus(request: request).padding(.top, 8)
         ForEach(Array(thread.enumerated()), id: \.offset) { _, message in
           VStack(alignment: .leading, spacing: 6) {
@@ -624,20 +647,36 @@ private struct ChangeRequestDetail: View {
         }
       }.textSelection(.enabled).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 40)
     }.scrollDismissesKeyboard(.interactively)
-      .safeAreaInset(edge: .bottom) { if answerable { compose } }
+      .safeAreaInset(edge: .bottom) {
+        if answerable {
+          ComposeField(placeholder: request.status == "failed" ? "Tell Claude more to try again" : "Answer Claude") { try await requests.answer(id, $0) }
+            .padding(.horizontal, 20).padding(.vertical, 8).background(style.paper)
+        }
+      }
       .background(style.paper).navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
       .tint(style.accent)
   }
+}
 
-  /// One growing field with the send button inside it, as in the editor.
-  private var compose: some View {
+/// One growing field with the send button inside it, as in the editor; it clears once what was written has gone.
+private struct ComposeField: View {
+  private var style: FeedbackStyle { ChangeRequests.shared.style }
+  let placeholder: String
+  let send: (String) async throws -> Void
+  @State private var draft = ""
+  @State private var sending = false
+  @State private var problem: String?
+  @FocusState private var typing: Bool
+  private var ready: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending }
+
+  var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if let problem { Text(problem).font(.footnote).foregroundStyle(style.danger).padding(.horizontal, 12) }
       HStack(alignment: .bottom, spacing: 0) {
-        TextField(request.status == "failed" ? "Tell Claude more to try again" : "Answer Claude", text: $draft, axis: .vertical)
+        TextField(placeholder, text: $draft, axis: .vertical)
           .font(.subheadline).lineLimit(1...5).focused($typing).padding(.leading, 12).padding(.vertical, 12)
         Button {
-          Task { await send() }
+          Task { await submit() }
         } label: {
           ZStack {
             Circle().fill(style.accent)
@@ -647,14 +686,15 @@ private struct ChangeRequestDetail: View {
         }.buttonStyle(PressStyle(scale: 0.9)).disabled(!ready).accessibilityLabel("Send").padding(8)
       }.background(style.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(style.line, lineWidth: 1))
-    }.padding(.horizontal, 20).padding(.vertical, 8).background(style.paper)
+    }
   }
 
-  private func send() async {
+  private func submit() async {
+    guard ready else { return }
     sending = true
     problem = nil
     do {
-      try await requests.answer(id, draft)
+      try await send(draft)
       draft = ""
       typing = false
     } catch {

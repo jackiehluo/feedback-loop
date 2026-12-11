@@ -19,7 +19,8 @@ export function feedbackTable(users: string | null = 'users') {
   return defineTable({
     userId: users === null ? v.string() : v.id(users),
     note: v.string(),
-    storageId: v.id('_storage'),
+    /** The drawn-on screenshot; feedback in words alone has none. */
+    storageId: v.optional(v.id('_storage')),
     context: v.any(),
     status: v.string(),
     reply: v.optional(v.string()),
@@ -33,7 +34,7 @@ export function feedbackTable(users: string | null = 'users') {
 type QueryCtx = GenericQueryCtx<any>;
 type MutationCtx = GenericMutationCtx<any>;
 type Row = {
-  _id: string; _creationTime: number; userId: string; note: string; storageId: string; context?: { device?: string } & Record<string, unknown>;
+  _id: string; _creationTime: number; userId: string; note: string; storageId?: string; context?: { device?: string } & Record<string, unknown>;
   status: string; reply?: string; messages?: Message[]; dismissed?: boolean;
 };
 
@@ -57,6 +58,8 @@ const context = v.object({
   screen: v.optional(v.string()), version: v.optional(v.string()), device: v.optional(v.string()), system: v.optional(v.string()),
   /** 'web' from the website; iPhone builds don't send it. */
   platform: v.optional(v.string()),
+  /** Where it was said when that isn't the app's editor or list: "the contact form", "a support email". */
+  via: v.optional(v.string()),
 });
 
 /** Width over height of a screenshot from the website, from the window it recorded; iPhone ones are the phone's shape. */
@@ -64,6 +67,8 @@ export function aspectOf(context: { device?: string } | undefined) {
   const size = context?.device?.match(/^(\d+)×(\d+) window$/);
   return size ? Number(size[1]) / Number(size[2]) : null;
 }
+
+const imageOf = (ctx: QueryCtx, r: Row) => (r.storageId ? ctx.storage.getUrl(r.storageId as GenericId<'_storage'>) : null);
 
 export function defineFeedbackLoop<Table extends string>({ table, allowed, secretVariable = 'CHANGE_REQUEST_RUNNER_SECRET' }: FeedbackOptions<Table>) {
   const id = v.id(table);
@@ -80,7 +85,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
   }
 
   return {
-    /** Whether this account can send requests, so the app offers one after a screenshot. */
+    /** Whether this account can send requests, so the app offers one after a screenshot, or in words. */
     enabled: queryGeneric({ args: scope, handler: async (ctx, { app, key }) => !!(await allowed(ctx, { app, key })) }),
 
     uploadURL: mutationGeneric({
@@ -91,9 +96,10 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
       },
     }),
 
+    /** A request: what to change, in words, and the screenshot drawn on when there is one. */
     send: mutationGeneric({
-      args: { note: v.string(), storageId: v.id('_storage'), context, ...scope },
-      handler: async (ctx, { note, storageId, context, app, key }) => {
+      args: { note: v.string(), storageId: v.optional(v.id('_storage')), context: v.optional(context), ...scope },
+      handler: async (ctx, { note, storageId, context = {}, app, key }) => {
         const userId = await sender(ctx, { app, key });
         if (!note.trim()) throw new ConvexError('Say what to change.');
         if (note.length > 4000) throw new ConvexError('That’s too long for one request.');
@@ -101,7 +107,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
       },
     }),
 
-    /** Your latest requests, where each stands, what Claude and you said, and the drawn-on screenshot. */
+    /** Your latest requests, where each stands, what Claude and you said, and the drawn-on screenshot if there is one. */
     mine: queryGeneric({
       args: scope,
       handler: async (ctx, { app, key }) => {
@@ -114,7 +120,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
           aspect: aspectOf(r.context),
           // Builds from before requests left GitHub link to an issue when there's a url.
           url: null,
-          image: await ctx.storage.getUrl(r.storageId as GenericId<'_storage'>),
+          image: await imageOf(ctx, r),
         })));
       },
     }),
@@ -162,7 +168,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
       },
     }),
 
-    /** One request in full, for Claude: the note, where it was sent from, the screenshot, and the thread so far. */
+    /** One request in full, for Claude: the note, where it was sent from, the screenshot if any, and the thread so far. */
     job: queryGeneric({
       args: { secret: v.string(), id, app: v.optional(v.string()) },
       handler: async (ctx, { secret, id }) => {
@@ -171,7 +177,7 @@ export function defineFeedbackLoop<Table extends string>({ table, allowed, secre
         if (!r) return null;
         return {
           note: r.note, context: r.context, status: r.dismissed ? 'closed' : r.status, messages: r.messages ?? [],
-          image: await ctx.storage.getUrl(r.storageId as GenericId<'_storage'>),
+          image: await imageOf(ctx, r),
         };
       },
     }),

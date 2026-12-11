@@ -2,11 +2,12 @@ import { createContext, useContext, useEffect, useRef, useState, type ComponentT
 import { useMutation, useQuery } from 'convex/react';
 import type { DefaultFunctionArgs, FunctionReference } from 'convex/server';
 import { toCanvas } from 'html-to-image';
-import { ArrowLeft, ArrowUp, Eraser, Undo2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Eraser, MessageSquareText, Undo2, X } from 'lucide-react';
 import type { Message } from './shared';
 
 // Asking for a change from the web, as on iPhone: press ⌘⇧E (Ctrl+Shift+E elsewhere), draw on the page as it was, say
-// what to change, and send. The runner hands it to Claude, and the list shows where each stands and answers Claude.
+// what to change, and send; or say it in words alone, from the list or from the app's own form (useSendFeedback). The
+// runner hands it to Claude, and the list shows where each stands and answers Claude.
 // Only the account the server allows sees any of it. Mirrors Sources/FeedbackLoop on iPhone. Style it with the
 // --fl-* variables in style.css.
 
@@ -24,10 +25,12 @@ export type FeedbackApi = {
   enabled: Query<Scope, boolean>;
   mine: Query<Scope, Sent[]>;
   uploadURL: Mutation<Scope, string>;
-  send: Mutation<{ note: string; storageId: string; context: { screen?: string; device?: string; system?: string; platform?: string; version?: string } } & Scope, unknown>;
+  send: Mutation<{ note: string; storageId?: string; context?: Context } & Scope, unknown>;
   answer: Mutation<{ id: string; text: string } & Scope, unknown>;
   dismiss: Mutation<{ id: string } & Scope, unknown>;
 };
+/** Where a request was sent from. `via` names where it was said when that isn't the editor or the list: "the contact form". */
+export type Context = { screen?: string; device?: string; system?: string; platform?: string; version?: string; via?: string };
 /** A dialog for the list; the app can pass its own, to match its other dialogs. */
 export type ModalProps = { title: string; onClose: () => void; children: ReactNode };
 
@@ -43,7 +46,7 @@ export function FeedbackLoop({ scope = {}, ...props }: Parameters<typeof Loop>[0
   return <ScopeContext.Provider value={scope}><Loop {...props} /></ScopeContext.Provider>;
 }
 
-function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Press ⌘⇧E on any page to ask for a change.' }: {
+function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 'Write what to change, or press ⌘⇧E on any page to draw on it.' }: {
   api: FeedbackApi;
   /** Whether the list is open, from the app's own menu item, and how it closes. */
   listing: boolean; onListing: (open: boolean) => void;
@@ -63,7 +66,7 @@ function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 
       if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.key.toLowerCase() !== 'e' || capturing.current) return;
       e.preventDefault();
       capturing.current = true;
-      const screen = [document.title, location.pathname + location.search].filter(Boolean).join(' › ');
+      const screen = here();
       void capture().then((canvas) => setShot({ canvas, screen })).catch(() => {}).finally(() => { capturing.current = false; });
     };
     addEventListener('keydown', onKey);
@@ -84,6 +87,24 @@ function Loop({ api, listing, onListing, Modal = Dialog, title = 'Asks', hint = 
       {listing && <Requests api={api} Modal={Modal} title={title} hint={hint} onClose={() => onListing(false)} />}
     </>
   );
+}
+
+/** The page you're on, like “Recipes › /recipes/soup”. */
+const here = () => [document.title, location.pathname + location.search].filter(Boolean).join(' › ');
+/** Where a request from this page was sent from. */
+const sentFrom = (screen = here()): Context => ({ screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' });
+
+/**
+ * Sends feedback in words, without a screenshot, from the app's own form or button: `send('The receipt never came',
+ * { via: 'the contact form' })`. It records the page it was sent from, and goes to Claude like any other request.
+ */
+export function useSendFeedback(api: Pick<FeedbackApi, 'send'>, scope?: Scope) {
+  const inherited = useContext(ScopeContext);
+  const send = useMutation(api.send);
+  return async (note: string, context: Context = {}) => {
+    if (!note.trim()) throw new Error('Say what to change.');
+    return await send({ ...(scope ?? inherited), note, context: { ...sentFrom(), ...context } });
+  };
 }
 
 /** The page as it looks now: what's in the window, at up to twice its size. */
@@ -163,7 +184,7 @@ function Editor({ api, shot, screen, onClose, onSent }: { api: FeedbackApi; shot
       const response = await fetch(await uploadURL(scope), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: image });
       if (!response.ok) throw new Error('The screenshot didn’t upload. Try again.');
       const { storageId } = await response.json();
-      await send({ ...scope, note, storageId, context: { screen, device: `${innerWidth}×${innerHeight} window`, system: browser(), platform: 'web' } });
+      await send({ ...scope, note, storageId, context: sentFrom(screen) });
       onSent();
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : 'That didn’t send. Try again.');
@@ -227,10 +248,14 @@ function browser() {
 const LABELS: Record<string, string> = { open: 'Waiting', working: 'Working', building: 'Building', replied: 'Replied', done: 'Done', failed: 'Failed', closed: 'Closed' };
 const finished = (status: string) => ['replied', 'done', 'failed', 'closed'].includes(status);
 
-/** Your requests, those Claude is still on first; one opens to its screenshot and what Claude and you said. */
+/**
+ * Your requests, those Claude is still on first; one opens to its screenshot and what Claude and you said. A field at
+ * the top asks for a change in words, about the page under the list.
+ */
 function Requests({ api, Modal, title, hint, onClose }: { api: FeedbackApi; Modal: ComponentType<ModalProps>; title: string; hint: string; onClose: () => void }) {
   const scope = useContext(ScopeContext);
   const sent = useQuery(api.mine, scope);
+  const send = useSendFeedback(api);
   const [open, setOpen] = useState<string>();
   const shown = sent?.find((r) => r.id === open);
   const rows = [...(sent ?? []).filter((r) => !finished(r.status)), ...(sent ?? []).filter((r) => finished(r.status))];
@@ -238,12 +263,13 @@ function Requests({ api, Modal, title, hint, onClose }: { api: FeedbackApi; Moda
     <Modal title={title} onClose={onClose}>
       {shown ? <Request api={api} title={title} request={shown} onBack={() => setOpen(undefined)} /> : <>
         <h2>{title}</h2>
+        <Compose placeholder="What should change?" label="Ask in words" onSend={(note) => send(note)} />
         {sent && !sent.length && <p className="change-request-empty muted">None yet. {hint}</p>}
         <ul className="change-requests">
           {rows.map((r) => (
             <li key={r.id}>
               <button onClick={() => setOpen(r.id)}>
-                {r.image ? <img src={r.image} alt="" /> : <span className="change-request-blank" />}
+                {r.image ? <img src={r.image} alt="" /> : <span className="change-request-blank"><MessageSquareText size={16} strokeWidth={1.5} /></span>}
                 <span><b>{r.note}</b><Status request={r} /></span>
               </button>
             </li>
@@ -262,23 +288,8 @@ function Request({ api, title, request, onBack }: { api: FeedbackApi; title: str
   const scope = useContext(ScopeContext);
   const answer = useMutation(api.answer);
   const dismiss = useMutation(api.dismiss);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState('');
   const answerable = request.status === 'replied' || request.status === 'failed';
   const thread = request.messages.length ? request.messages : request.reply ? [{ from: 'claude' as const, text: request.reply, at: request.at }] : [];
-  async function submit() {
-    if (!draft.trim() || sending) return;
-    setSending(true);
-    setProblem('');
-    try {
-      await answer({ ...scope, id: request.id, text: draft });
-      setDraft('');
-    } catch (error) {
-      setProblem(error instanceof Error && error.message ? error.message : 'That didn’t send. Try again.');
-    }
-    setSending(false);
-  }
   return (
     <div className="change-request-detail">
       <button className="change-request-back" onClick={onBack}><ArrowLeft size={16} strokeWidth={1.5} />{title}</button>
@@ -289,20 +300,42 @@ function Request({ api, title, request, onBack }: { api: FeedbackApi; title: str
         <div key={i} className="change-request-message"><small>{m.from === 'claude' ? 'Claude' : 'You'}</small><p>{m.text}</p></div>
       ))}
       {answerable && (
-        <form className="change-request-compose" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-          {problem && <p className="change-request-problem" role="alert">{problem}</p>}
-          <div className="change-request-field">
-            <textarea rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
-              placeholder={request.status === 'failed' ? 'Tell Claude more to try again' : 'Answer Claude'}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); } }} />
-            <button type="submit" className="change-request-send" aria-label="Send" disabled={!draft.trim() || sending}><ArrowUp size={14} strokeWidth={2.5} /></button>
-          </div>
-        </form>
+        <Compose placeholder={request.status === 'failed' ? 'Tell Claude more to try again' : 'Answer Claude'} label="Answer"
+          onSend={(text) => answer({ ...scope, id: request.id, text })} />
       )}
       <button className="change-request-remove" onClick={() => { void dismiss({ ...scope, id: request.id }); onBack(); }}>
         {finished(request.status) ? 'Remove' : 'Cancel request'}
       </button>
     </div>
+  );
+}
+
+/** One growing field with the send button inside it; Enter sends, and it clears once what was written has gone. */
+function Compose({ placeholder, label, onSend }: { placeholder: string; label: string; onSend: (text: string) => Promise<unknown> }) {
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState('');
+  async function submit() {
+    if (!draft.trim() || sending) return;
+    setSending(true);
+    setProblem('');
+    try {
+      await onSend(draft);
+      setDraft('');
+    } catch (error) {
+      setProblem(error instanceof Error && error.message ? error.message : 'That didn’t send. Try again.');
+    }
+    setSending(false);
+  }
+  return (
+    <form className="change-request-compose" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      {problem && <p className="change-request-problem" role="alert">{problem}</p>}
+      <div className="change-request-field">
+        <textarea rows={1} value={draft} aria-label={label} placeholder={placeholder} onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); } }} />
+        <button type="submit" className="change-request-send" aria-label="Send" disabled={!draft.trim() || sending}><ArrowUp size={14} strokeWidth={2.5} /></button>
+      </div>
+    </form>
   );
 }
 

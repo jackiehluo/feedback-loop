@@ -1,11 +1,11 @@
 # feedback-loop
 
-Ask for a change to your app from inside it, and Claude makes it. Take a screenshot on iPhone, or press ⌘⇧E on the web, draw on it, and say what to change. The request goes to your Convex backend, a runner on your Mac hands it to Claude Code in a clone of your repository, and the change lands on main. The app lists each request, where it stands, and what Claude said, and you answer Claude's questions from there.
+Ask for a change to your app from inside it, and Claude makes it. Take a screenshot on iPhone, or press ⌘⇧E on the web, draw on it, and say what to change; or just say it in words, from the list or from your app's own feedback form. The request goes to your Convex backend, a runner on your Mac hands it to Claude Code in a clone of your repository, and the change lands on main. The app lists each request, where it stands, and what Claude said, and you answer Claude's questions from there.
 
 It comes in four parts, one per place it runs:
 
 - `feedback-loop/convex`: the requests table and the functions the apps and the runner call.
-- `FeedbackLoop` (Swift package): the screenshot editor, with PencilKit, and the list, for an iPhone app.
+- `FeedbackLoop` (Swift package): the screenshot editor, with PencilKit, and the list, with a field for asking in words, for an iPhone app.
 - `feedback-loop/react`: the same editor and list for a React web app.
 - `feedback-loop/runner`: the runner, kept running on your Mac by launchd.
 
@@ -43,7 +43,11 @@ ChangeRequests.shared.start()
 Task { await ChangeRequests.shared.refresh() }
 ```
 
-An app with its own Convex client can conform it to `FeedbackBackend` instead. A screenshot opens the editor; the tray in it opens the list.
+An app with its own Convex client can conform it to `FeedbackBackend` instead. A screenshot opens the editor; the tray in it opens the list, where a field at the bottom asks in words. Your own feedback form or button can send words alone, naming where they were said:
+
+```swift
+try await ChangeRequests.shared.send(note: text, via: "the feedback form")
+```
 
 ## Web
 
@@ -54,7 +58,16 @@ import 'feedback-loop/style.css';
 <FeedbackLoop api={api.changeRequests} listing={open} onListing={setOpen} />
 ```
 
-Open the list from your own menu with `listing`. Set the `--fl-*` CSS variables to your colors, and pass `Modal` to use your own dialog.
+Open the list from your own menu with `listing`; a field at its top asks in words, about the page under it. Set the `--fl-*` CSS variables to your colors, and pass `Modal` to use your own dialog.
+
+Your own feedback form can send words alone, with the page it was sent from:
+
+```tsx
+const send = useSendFeedback(api.changeRequests);
+await send(text, { via: 'the feedback form' });
+```
+
+A request without a screenshot reaches Claude as feedback in the person's own words; `describeRequest` tells it there's no screenshot to look at.
 
 ## Runner
 
@@ -81,4 +94,4 @@ ${replyInstructions(dir, 'Sam')}`,
 
 The runner watches every registered app's queue and works one batch at a time, so two apps never build at once. For each batch it brings that app's clone up to its main, runs `bun install`, and then runs the app's script there, which makes the changes with the `claude` and `gh` logins on the Mac and lands them. `uninstall` takes the app off. The runner's log is `~/Library/Logs/feedback-loop/runner.log`, and each request's is in `~/Library/Logs/<name>-change-requests`.
 
-Pin feedback-loop by tag, like `github:jackiehluo/feedback-loop#v0.3.0` in package.json and `from: 0.3.0` in SwiftPM.
+Pin feedback-loop by tag, like `github:jackiehluo/feedback-loop#v0.4.0` in package.json and `from: 0.4.0` in SwiftPM. A backend on 0.4.0 or later takes requests in words alone; update it before the apps.

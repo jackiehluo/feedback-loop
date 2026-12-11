@@ -1,7 +1,7 @@
 {
   "name": "feedback-loop",
-  "version": "0.3.0",
-  "description": "Ask for a change from a screenshot inside your app, and Claude makes it: iPhone and web editors, a Convex backend, and a runner for your Mac.",
+  "version": "0.4.0",
+  "description": "Ask for a change from inside your app, on a screenshot or in words, and Claude makes it: iPhone and web editors, a Convex backend, and a runner for your Mac.",
   "type": "module",
   "license": "MIT",
   "exports": {
